@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edeabd04f914e0f4d9805c44ffa584d7, type: 3}
+  m_Name: Weapon_02_SMG
+  m_EditorClassIdentifier: Assembly-CSharp::Revoker.WeaponDefinition
+  weaponId: smg
+  displayName: VX-45 SMG
+  silhouetteIcon: {fileID: 21300000, guid: e998f37fc51655e4db5d0d4d1079c577, type: 3}
+  gunPrefab: {fileID: 919132149155446097, guid: 94ef3b72f0c28984299eef6bdebfb031, type: 3}
+  additionalMeshesPrefab: {fileID: 919132149155446097, guid: 6f1019749333b424fb3ffc1885542ebe, type: 3}
+  magazineChildName: SMG_01_Magazine2+Bullets_Mesh
+  armsController: {fileID: 9100000, guid: 7b49280c3e54ab14abc7cbc8dce53657, type: 2}
+  gunController: {fileID: 9100000, guid: 90aab84eaa26d0f4b904f995c7bc8c0a, type: 2}
+  armsLocalOffset: {x: 0.08, y: 0, z: -0.02}
+  muzzleLocalOffset: {x: -0.38, y: 0.165, z: 0}
+  muzzleFlashScale: 0.14
+  fireMode: 1
+  damage: 16
+  critMultiplier: 1.8
+  pelletsPerShot: 1
+  fireInterval: 0.075
+  range: 85
+  hipSpreadDegrees: 1.5
+  adsSpreadDegrees: 0.4
+  magazineSize: 30
+  startingReserve: 150
+  pickupAmmoAmount: 45
+  reloadDuration: 1.05
+  adsFov: 58
+  adsSpeed: 13
+  cameraRecoilPitch: 0.65
+  cameraRecoilYaw: 0.45
+  viewmodelRecoilKick: 0.014
+  audioPitch: 1.55
+  audioGain: 0.4

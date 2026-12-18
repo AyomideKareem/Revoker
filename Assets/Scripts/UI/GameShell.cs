@@ -27,9 +27,13 @@ namespace Revoker
         TextMeshProUGUI _scoreText;
         TextMeshProUGUI _healthText;
         Image _healthFill;
+        TextMeshProUGUI _weaponNameText;
         TextMeshProUGUI _ammoText;
         Image _reloadFill;
         GameObject _reloadBarObj;
+        Image[] _slotBgs;
+        Image[] _slotIcons;
+        TextMeshProUGUI[] _slotLabels;
         TextMeshProUGUI _toastText;
         TextMeshProUGUI _titlePromptText;
         TextMeshProUGUI _endTitleText;
@@ -86,8 +90,12 @@ namespace Revoker
                 }
                 if (loop.Weapon != null)
                 {
+                    loop.Weapon.WeaponSwitched += OnWeaponSwitched;
                     loop.Weapon.AmmoChanged += OnAmmoChanged;
                     loop.Weapon.HitConfirmed += OnHitConfirmed;
+                    RefreshWeaponSlots(loop.Weapon);
+                    if (loop.Weapon.ActiveDefinition != null)
+                        OnWeaponSwitched(loop.Weapon.ActiveIndex, loop.Weapon.ActiveDefinition);
                     OnAmmoChanged(loop.Weapon.CurrentAmmo, loop.Weapon.ReserveAmmo, loop.Weapon.IsReloading);
                 }
 
@@ -106,11 +114,15 @@ namespace Revoker
 
             if (_crosshairTicks != null && GameLoop.Instance?.Weapon != null)
             {
-                float spread = 10f + GameLoop.Instance.Weapon.SpreadKick * 16f;
+                var w = GameLoop.Instance.Weapon;
+                float spread = (w.IsAiming ? 4f : 11f) + w.SpreadKick * 18f;
+                float alpha = w.IsAiming ? 0.5f : 1f;
                 _crosshairTicks[0].anchoredPosition = new Vector2(0f, spread);
                 _crosshairTicks[1].anchoredPosition = new Vector2(0f, -spread);
                 _crosshairTicks[2].anchoredPosition = new Vector2(-spread, 0f);
                 _crosshairTicks[3].anchoredPosition = new Vector2(spread, 0f);
+                for (int i = 0; i < 4; i++)
+                    _crosshairTicks[i].GetComponent<Image>().color = Palette.WithAlpha(Palette.WeaponAccent, alpha);
             }
 
             if (_reloadBarObj != null && _reloadBarObj.activeSelf && GameLoop.Instance?.Weapon != null)
@@ -186,13 +198,47 @@ namespace Revoker
             _healthFill.fillMethod = Image.FillMethod.Horizontal;
             _healthFill.fillAmount = 1f;
 
-            // Bottom-right: Ammo card
-            var botRight = CreatePanel(_hudRoot.transform, "AmmoCard", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-310f, 28f), new Vector2(-32f, 118f), Palette.WithAlpha(Palette.Shadow, 0.80f));
-            CreatePanel(botRight.transform, "AccentStripR", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-6f, 0f), Vector2.zero, Palette.WeaponAccent);
-            _ammoText = CreateStyledText(botRight.transform, "AmmoText", "12 / 72", 34, TextAlignmentOptions.MidlineRight, Palette.TextLight);
-            SetRect(_ammoText.rectTransform, Vector2.zero, Vector2.one, new Vector2(16f, 14f), new Vector2(-22f, -10f));
+            // Bottom-right: 4-slot Weapon Strip + Ammo card
+            _slotBgs = new Image[4];
+            _slotIcons = new Image[4];
+            _slotLabels = new TextMeshProUGUI[4];
+            float slotW = 86f;
+            float slotGap = 8f;
+            for (int i = 0; i < 4; i++)
+            {
+                float rightEdge = -32f - (3 - i) * (slotW + slotGap);
+                var slotBg = CreatePanel(_hudRoot.transform, $"WeaponSlot_{i + 1}", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(rightEdge - slotW, 138f), new Vector2(rightEdge, 190f), Palette.WithAlpha(Palette.Shadow, 0.72f));
+                slotBg.raycastTarget = false;
+                _slotBgs[i] = slotBg;
 
-            _reloadBarObj = CreatePanel(botRight.transform, "ReloadBg", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(16f, 10f), new Vector2(-22f, 18f), Palette.FloorTrim).gameObject;
+                var num = CreateStyledText(slotBg.transform, "Num", $"{i + 1}", 13, TextAlignmentOptions.TopLeft, Palette.TextMuted);
+                SetRect(num.rectTransform, Vector2.zero, Vector2.one, new Vector2(6f, 4f), new Vector2(-4f, -4f));
+
+                var iconGo = new GameObject("Icon");
+                iconGo.transform.SetParent(slotBg.transform, false);
+                var icon = iconGo.AddComponent<Image>();
+                icon.sprite = SolidSprite;
+                icon.preserveAspect = true;
+                icon.raycastTarget = false;
+                icon.color = Palette.TextMuted;
+                SetRect(icon.rectTransform, new Vector2(0.18f, 0.14f), new Vector2(0.92f, 0.86f), Vector2.zero, Vector2.zero);
+                _slotIcons[i] = icon;
+
+                var lbl = CreateStyledText(slotBg.transform, "Name", "", 11, TextAlignmentOptions.BottomRight, Palette.TextMuted);
+                SetRect(lbl.rectTransform, Vector2.zero, Vector2.one, new Vector2(4f, 3f), new Vector2(-6f, -4f));
+                _slotLabels[i] = lbl;
+            }
+
+            var botRight = CreatePanel(_hudRoot.transform, "AmmoCard", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-396f, 28f), new Vector2(-32f, 128f), Palette.WithAlpha(Palette.Shadow, 0.82f));
+            CreatePanel(botRight.transform, "AccentStripR", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-6f, 0f), Vector2.zero, Palette.WeaponAccent);
+
+            _weaponNameText = CreateStyledText(botRight.transform, "WeaponNameText", "MK-4 CARBINE  [AUTO]", 15, TextAlignmentOptions.MidlineRight, Palette.WeaponAccent);
+            SetRect(_weaponNameText.rectTransform, new Vector2(0f, 0.56f), new Vector2(1f, 1f), new Vector2(16f, 0f), new Vector2(-22f, -6f));
+
+            _ammoText = CreateStyledText(botRight.transform, "AmmoText", "24 / 120", 34, TextAlignmentOptions.MidlineRight, Palette.TextLight);
+            SetRect(_ammoText.rectTransform, new Vector2(0f, 0.12f), new Vector2(1f, 0.62f), new Vector2(16f, 0f), new Vector2(-22f, 0f));
+
+            _reloadBarObj = CreatePanel(botRight.transform, "ReloadBg", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(16f, 8f), new Vector2(-22f, 16f), Palette.FloorTrim).gameObject;
             _reloadFill = CreatePanel(_reloadBarObj.transform, "ReloadFill", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.PickupAmmo);
             _reloadFill.type = Image.Type.Filled;
             _reloadFill.fillMethod = Image.FillMethod.Horizontal;
@@ -251,7 +297,7 @@ namespace Revoker
                 Application.Quit();
             });
 
-            _titlePromptText = CreateStyledText(_titleRoot.transform, "Prompt", "WASD MOVE  |  MOUSE AIM & FIRE  |  R RELOAD  |  ESC PAUSE", 20, TextAlignmentOptions.Center, Palette.TextLight);
+            _titlePromptText = CreateStyledText(_titleRoot.transform, "Prompt", "WASD MOVE  |  LMB FIRE  |  RMB ADS  |  1-4 WEAPONS  |  R RELOAD  |  ESC PAUSE", 19, TextAlignmentOptions.Center, Palette.TextLight);
             SetRect(_titlePromptText.rectTransform, new Vector2(0.1f, 0.08f), new Vector2(0.9f, 0.16f), Vector2.zero, Vector2.zero);
         }
 
@@ -364,6 +410,50 @@ namespace Revoker
         void OnPlayerDamaged()
         {
             TriggerDamageVignette();
+        }
+
+        void RefreshWeaponSlots(WeaponSystem weapon)
+        {
+            if (_slotBgs == null || weapon == null) return;
+            for (int i = 0; i < _slotBgs.Length; i++)
+            {
+                var def = weapon.GetSlotDefinition(i);
+                bool valid = def != null;
+                _slotBgs[i].gameObject.SetActive(valid);
+                if (!valid) continue;
+
+                if (def.silhouetteIcon != null)
+                {
+                    _slotIcons[i].sprite = def.silhouetteIcon;
+                    _slotIcons[i].enabled = true;
+                    _slotLabels[i].text = "";
+                }
+                else
+                {
+                    _slotIcons[i].enabled = false;
+                    _slotLabels[i].text = def.weaponId.ToUpperInvariant();
+                }
+            }
+        }
+
+        void OnWeaponSwitched(int activeIdx, WeaponDefinition def)
+        {
+            if (def != null && _weaponNameText != null)
+            {
+                string mode = def.fireMode == FireMode.FullAuto ? "AUTO" : "SEMI";
+                _weaponNameText.text = $"{def.displayName}  [{mode}]";
+            }
+
+            if (_slotBgs != null)
+            {
+                for (int i = 0; i < _slotBgs.Length; i++)
+                {
+                    bool active = i == activeIdx;
+                    _slotBgs[i].color = active ? Palette.WithAlpha(Palette.FloorTrim, 0.94f) : Palette.WithAlpha(Palette.Shadow, 0.72f);
+                    if (_slotIcons[i] != null)
+                        _slotIcons[i].color = active ? Palette.WeaponAccent : Palette.TextMuted;
+                }
+            }
         }
 
         void OnAmmoChanged(int current, int reserve, bool reloading)

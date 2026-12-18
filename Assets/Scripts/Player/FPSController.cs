@@ -120,6 +120,15 @@ namespace Revoker
                 cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
         }
 
+        public void AddRecoilKick(float yawDelta, float pitchDelta)
+        {
+            _yaw += yawDelta;
+            _pitch = Mathf.Clamp(_pitch - pitchDelta, minPitch, maxPitch);
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            if (cameraPivot != null)
+                cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+        }
+
         public void SetScriptMove(Vector2 move, bool active)
         {
             _scriptMove = move;

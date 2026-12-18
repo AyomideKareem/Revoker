@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edeabd04f914e0f4d9805c44ffa584d7, type: 3}
+  m_Name: Weapon_04_Shotgun
+  m_EditorClassIdentifier: Assembly-CSharp::Revoker.WeaponDefinition
+  weaponId: shotgun
+  displayName: M8 BREACHER
+  silhouetteIcon: {fileID: 21300000, guid: f7c7c2a66ff90824794f9969c145b8f9, type: 3}
+  gunPrefab: {fileID: 919132149155446097, guid: 9a95e0653af5605428b2811bbec1b4d7, type: 3}
+  additionalMeshesPrefab: {fileID: 0}
+  magazineChildName: 
+  armsController: {fileID: 9100000, guid: c5b06e8b6210c494da344da9edd70ac2, type: 2}
+  gunController: {fileID: 9100000, guid: 7672bf459b78df647a57487b6ad0312a, type: 2}
+  armsLocalOffset: {x: 0.08, y: 0, z: -0.03}
+  muzzleLocalOffset: {x: -0.66, y: 0.09, z: 0}
+  muzzleFlashScale: 0.34
+  fireMode: 0
+  damage: 14
+  critMultiplier: 1.6
+  pelletsPerShot: 8
+  fireInterval: 0.72
+  range: 55
+  hipSpreadDegrees: 5
+  adsSpreadDegrees: 3
+  magazineSize: 6
+  startingReserve: 36
+  pickupAmmoAmount: 12
+  reloadDuration: 1.25
+  adsFov: 61
+  adsSpeed: 11
+  cameraRecoilPitch: 3.2
+  cameraRecoilYaw: 0.8
+  viewmodelRecoilKick: 0.045
+  audioPitch: 0.68
+  audioGain: 0.72

@@ -96,6 +96,7 @@ namespace Revoker
         }
 
         public void PlayShoot() => PlaySfx(_shootClip, 0.55f, Random.Range(0.94f, 1.06f));
+        public void PlayWeaponShot(float pitchScale, float gainScale) => PlaySfx(_shootClip, gainScale, pitchScale * Random.Range(0.95f, 1.05f));
         public void PlayHit(bool critical) => PlaySfx(critical ? _critClip : _hitClip, critical ? 0.65f : 0.45f, Random.Range(0.96f, 1.04f));
         public void PlayReload() => PlaySfx(_reloadClip, 0.5f, 1f);
         public void PlayEnemyDestroy() => PlaySfx(_destroyClip, 0.65f, Random.Range(0.92f, 1.08f));

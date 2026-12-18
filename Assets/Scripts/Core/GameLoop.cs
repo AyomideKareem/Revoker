@@ -28,7 +28,7 @@ namespace Revoker
 
         public RunState State { get; private set; } = RunState.Ready;
         public FPSController Player { get; private set; }
-        public FPSWeapon Weapon { get; private set; }
+        public WeaponSystem Weapon { get; private set; }
         public int EnemiesTotal { get; private set; }
         public int EnemiesRemaining => _enemies.Count;
         public int Score { get; private set; }
@@ -45,7 +45,7 @@ namespace Revoker
             GameAudio.EnsureExists();
             VfxPool.EnsureExists();
             Player = FindAnyObjectByType<FPSController>();
-            Weapon = FindAnyObjectByType<FPSWeapon>();
+            Weapon = FindAnyObjectByType<WeaponSystem>();
             foreach (var enemy in FindObjectsByType<EnemyTarget>())
                 RegisterEnemy(enemy);
             Time.timeScale = 1f;

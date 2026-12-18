@@ -47,10 +47,11 @@ namespace Revoker
             }
             else
             {
-                var weapon = player.GetComponentInChildren<FPSWeapon>();
+                var weapon = player.GetComponentInChildren<WeaponSystem>();
                 if (weapon == null) return;
-                weapon.AddAmmo((int)amount);
-                GameShell.Instance?.ShowBannerToast($"+{(int)amount} AMMO", Palette.PickupAmmo);
+                int add = weapon.ActiveDefinition != null ? weapon.ActiveDefinition.pickupAmmoAmount : (int)amount;
+                weapon.AddAmmoToActiveOrAll(add);
+                GameShell.Instance?.ShowBannerToast($"+{add} AMMO", Palette.PickupAmmo);
             }
 
             _collected = true;
