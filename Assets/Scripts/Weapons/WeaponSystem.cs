@@ -37,6 +37,7 @@ namespace Revoker
             public Transform ejectPoint;
             public Transform muzzleFlash;
             public Light muzzleLight;
+            public Transform meleePivot;
             public int currentAmmo;
             public int reserveAmmo;
         }
@@ -55,6 +56,11 @@ namespace Revoker
         float _spreadKick;
         Vector3 _recoilOffset;
         Coroutine _reloadRoutine;
+        Coroutine _meleeRoutine;
+        bool _isMeleeSwinging;
+        int _slashCombo;
+        Transform _quickKnifePivot;
+        WeaponDefinition _knifeDef;
         bool _firstPersonVisible = true;
 
         public WeaponDefinition ActiveDefinition => _active?.def;
@@ -67,6 +73,8 @@ namespace Revoker
         public float ReloadProgress => _reloadProgress;
         public bool IsAiming => _isAiming;
         public float SpreadKick => _spreadKick;
+        public bool IsMeleeActive => _active?.def != null && _active.def.isMelee;
+        public float ActiveMoveSpeedMultiplier => _active?.def != null ? _active.def.moveSpeedMultiplier : 1f;
 
         public event Action<int, WeaponDefinition> WeaponSwitched;
         public event Action<int, int, bool> AmmoChanged;
@@ -83,6 +91,22 @@ namespace Revoker
             {
                 if (def == null) continue;
                 _rigs.Add(BuildRuntimeRig(def));
+                if (def.isMelee && _knifeDef == null)
+                    _knifeDef = def;
+            }
+
+            if (_knifeDef != null && _knifeDef.gunPrefab != null)
+            {
+                var qRoot = new GameObject("QuickKnifePivot");
+                qRoot.transform.SetParent(transform, false);
+                qRoot.transform.localPosition = new Vector3(0.32f, -0.26f, 0.45f);
+                var kInst = Instantiate(_knifeDef.gunPrefab, qRoot.transform, false);
+                kInst.transform.localPosition = Vector3.zero;
+                kInst.transform.localRotation = Quaternion.Euler(-18f, -15f, 18f);
+                foreach (var r in kInst.GetComponentsInChildren<Renderer>(true))
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                qRoot.SetActive(false);
+                _quickKnifePivot = qRoot.transform;
             }
         }
 
@@ -113,6 +137,34 @@ namespace Revoker
         {
             var rigRoot = new GameObject($"Rig_{def.weaponId}");
             rigRoot.transform.SetParent(transform, false);
+
+            if (def.isMelee)
+            {
+                var pivot = new GameObject("KnifePivot");
+                pivot.transform.SetParent(rigRoot.transform, false);
+                pivot.transform.localPosition = new Vector3(0.28f, -0.22f, 0.48f);
+                pivot.transform.localRotation = Quaternion.Euler(-14f, -20f, 12f);
+
+                if (def.gunPrefab != null)
+                {
+                    var kInst = Instantiate(def.gunPrefab, pivot.transform, false);
+                    kInst.name = def.gunPrefab.name;
+                    kInst.transform.localPosition = Vector3.zero;
+                    kInst.transform.localRotation = Quaternion.identity;
+                    foreach (var r in kInst.GetComponentsInChildren<Renderer>(true))
+                        r.shadowCastingMode = ShadowCastingMode.Off;
+                }
+
+                rigRoot.SetActive(false);
+                return new RuntimeWeapon
+                {
+                    def = def,
+                    root = rigRoot,
+                    meleePivot = pivot.transform,
+                    currentAmmo = 0,
+                    reserveAmmo = 0
+                };
+            }
 
             var armsInst = Instantiate(armsPrefab, rigRoot.transform, false);
             armsInst.name = "FP_Arms";
@@ -242,6 +294,8 @@ namespace Revoker
                 else if (kb.digit2Key.wasPressedThisFrame) SwitchTo(1);
                 else if (kb.digit3Key.wasPressedThisFrame) SwitchTo(2);
                 else if (kb.digit4Key.wasPressedThisFrame) SwitchTo(3);
+                else if (kb.digit5Key.wasPressedThisFrame) SwitchTo(4);
+                else if (kb.fKey.wasPressedThisFrame) TryQuickMelee();
                 else if (kb.qKey.wasPressedThisFrame && _rigs.Count > 1)
                     SwitchTo(_previousIndex != _activeIndex ? _previousIndex : (_activeIndex + 1) % _rigs.Count);
             }
@@ -315,6 +369,19 @@ namespace Revoker
             var kb = Keyboard.current;
             var mouse = Mouse.current;
 
+            if (IsMeleeActive)
+            {
+                _isAiming = false;
+                if (mouse != null && !_isMeleeSwinging && Time.time >= _nextFireTime)
+                {
+                    if (mouse.leftButton.wasPressedThisFrame)
+                        TryMeleeAttack(_active.def, heavyThrust: false, isQuickMelee: false);
+                    else if (mouse.rightButton.wasPressedThisFrame)
+                        TryMeleeAttack(_active.def, heavyThrust: true, isQuickMelee: false);
+                }
+                return;
+            }
+
             _isAiming = mouse != null && mouse.rightButton.isPressed && !_isReloading;
             _active.armsAnimator?.SetBool("Aiming", _isAiming);
 
@@ -335,6 +402,9 @@ namespace Revoker
         {
             if (_active == null || _isReloading || Time.time < _nextFireTime)
                 return false;
+
+            if (_active.def.isMelee)
+                return TryMeleeAttack(_active.def, heavyThrust: false, isQuickMelee: false);
 
             var def = _active.def;
             if (_active.currentAmmo <= 0)
@@ -365,7 +435,7 @@ namespace Revoker
 
             Camera cam = Camera.main;
             Vector3 origin = cam != null ? cam.transform.position : transform.position;
-            SquadCoordinator.Instance?.NotifyGunshot(origin, 48f);
+            SquadCoordinator.Instance?.NotifyGunshot(origin, 26f);
             Vector3 forward = cam != null ? cam.transform.forward : transform.forward;
             Vector3 muzzleOrigin = (_firstPersonVisible && _active.muzzlePoint != null)
                 ? _active.muzzlePoint.position
@@ -400,9 +470,156 @@ namespace Revoker
             return true;
         }
 
+        public bool TryQuickMelee()
+        {
+            if (_knifeDef == null || _isMeleeSwinging || Time.time < _nextFireTime)
+                return false;
+            if (IsMeleeActive)
+                return TryMeleeAttack(_active.def, heavyThrust: false, isQuickMelee: false);
+            return TryMeleeAttack(_knifeDef, heavyThrust: false, isQuickMelee: true);
+        }
+
+        bool TryMeleeAttack(WeaponDefinition def, bool heavyThrust, bool isQuickMelee)
+        {
+            if (def == null || _isMeleeSwinging) return false;
+            _nextFireTime = Time.time + (heavyThrust ? def.fireInterval * 1.45f : def.fireInterval);
+            if (_meleeRoutine != null) StopCoroutine(_meleeRoutine);
+            _meleeRoutine = StartCoroutine(MeleeSlashCoroutine(def, heavyThrust, isQuickMelee));
+            return true;
+        }
+
+        IEnumerator MeleeSlashCoroutine(WeaponDefinition def, bool heavyThrust, bool isQuickMelee)
+        {
+            _isMeleeSwinging = true;
+            _slashCombo = (_slashCombo + 1) % 2;
+            GameAudio.Instance?.PlayKnifeSlash();
+            player?.bodyController?.TriggerFire();
+
+            Transform pivot = isQuickMelee ? _quickKnifePivot : _active?.meleePivot;
+            if (isQuickMelee && _quickKnifePivot != null)
+            {
+                _quickKnifePivot.gameObject.SetActive(_firstPersonVisible);
+                _recoilOffset += new Vector3(0f, -0.18f, -0.06f);
+            }
+
+            Vector3 basePos = isQuickMelee ? new Vector3(0.32f, -0.26f, 0.45f) : new Vector3(0.28f, -0.22f, 0.48f);
+            Quaternion baseRot = isQuickMelee ? Quaternion.Euler(-18f, -15f, 18f) : Quaternion.Euler(-14f, -20f, 12f);
+
+            Vector3 strikePos = heavyThrust
+                ? new Vector3(0.08f, -0.14f, 0.72f)
+                : (_slashCombo == 0 ? new Vector3(-0.22f, -0.16f, 0.62f) : new Vector3(0.18f, -0.10f, 0.64f));
+            Quaternion strikeRot = heavyThrust
+                ? Quaternion.Euler(4f, 0f, -12f)
+                : (_slashCombo == 0 ? Quaternion.Euler(28f, -85f, 65f) : Quaternion.Euler(-18f, 60f, -55f));
+
+            float windup = 0.08f;
+            float recovery = heavyThrust ? 0.30f : 0.22f;
+
+            for (float t = 0f; t < windup; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / windup);
+                if (pivot != null)
+                {
+                    pivot.localPosition = Vector3.Lerp(basePos, strikePos, k * k);
+                    pivot.localRotation = Quaternion.Slerp(baseRot, strikeRot, k * k);
+                }
+                yield return null;
+            }
+
+            PerformMeleeStrike(def, heavyThrust);
+
+            for (float t = 0f; t < recovery; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / recovery);
+                float ease = 1f - Mathf.Pow(1f - k, 3f);
+                if (pivot != null)
+                {
+                    pivot.localPosition = Vector3.Lerp(strikePos, basePos, ease);
+                    pivot.localRotation = Quaternion.Slerp(strikeRot, baseRot, ease);
+                }
+                yield return null;
+            }
+
+            if (pivot != null)
+            {
+                pivot.localPosition = basePos;
+                pivot.localRotation = baseRot;
+            }
+            if (isQuickMelee && _quickKnifePivot != null)
+                _quickKnifePivot.gameObject.SetActive(false);
+
+            _isMeleeSwinging = false;
+            _meleeRoutine = null;
+        }
+
+        void PerformMeleeStrike(WeaponDefinition def, bool heavyThrust)
+        {
+            Camera cam = Camera.main;
+            Vector3 origin = cam != null ? cam.transform.position : transform.position;
+            Vector3 fwd = cam != null ? cam.transform.forward : transform.forward;
+            float reach = heavyThrust ? def.meleeRange * 1.15f : def.meleeRange;
+
+            // Check direct wall occlusion first so melee never hits through solid walls
+            float wallDist = reach;
+            bool hitWall = false;
+            RaycastHit wallHit = default;
+            if (Physics.Raycast(origin, fwd, out var rh, reach, ~0, QueryTriggerInteraction.Ignore))
+            {
+                if (rh.collider.GetComponentInParent<FPSController>() == null && rh.collider.GetComponentInParent<EnemyTarget>() == null)
+                {
+                    wallDist = rh.distance;
+                    hitWall = true;
+                    wallHit = rh;
+                }
+            }
+
+            var hits = Physics.SphereCastAll(origin, def.meleeRadius, fwd, wallDist, ~0, QueryTriggerInteraction.Ignore);
+            EnemyTarget bestEnemy = null;
+            RaycastHit bestHit = default;
+            float bestDist = float.MaxValue;
+
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var h = hits[i];
+                if (h.collider == null || h.collider.GetComponentInParent<FPSController>() != null) continue;
+                var enemy = h.collider.GetComponentInParent<EnemyTarget>();
+                if (enemy != null && enemy.IsAlive && h.distance < bestDist)
+                {
+                    bestDist = h.distance;
+                    bestEnemy = enemy;
+                    bestHit = h;
+                }
+            }
+
+            if (bestEnemy != null)
+            {
+                bool stealthBackstab = bestEnemy.IsVulnerableToBackstab(fwd);
+                float dmg = stealthBackstab ? def.backstabDamage : (heavyThrust ? def.damage * 1.45f : def.damage);
+                bestEnemy.TakeDamage(dmg, bestHit.point, bestHit.normal, stealthBackstab);
+                GameAudio.Instance?.PlayKnifeHit(stealthBackstab);
+                NotifyHit(stealthBackstab);
+                VfxPool.Instance?.SpawnBurst(
+                    bestHit.point + bestHit.normal * 0.05f,
+                    stealthBackstab ? Palette.HitConfirm : Palette.EnemyCore,
+                    stealthBackstab ? 14 : 9,
+                    1.15f,
+                    1.0f);
+                if (stealthBackstab && !bestEnemy.IsAlive && GameShell.Instance != null)
+                    GameShell.Instance.ShowBannerToast("STEALTH TAKEDOWN", Palette.WeaponAccent);
+                player?.AddRecoilKick(UnityEngine.Random.Range(-0.4f, 0.4f), -0.8f);
+                return;
+            }
+
+            if (hitWall)
+            {
+                GameAudio.Instance?.PlayKnifeWallClink();
+                VfxPool.Instance?.SpawnBurst(wallHit.point + wallHit.normal * 0.04f, Palette.HitConfirm, 6, 0.7f, 0.55f);
+            }
+        }
+
         public void TryStartReload()
         {
-            if (_active == null || _isReloading || _active.currentAmmo >= _active.def.magazineSize || _active.reserveAmmo <= 0)
+            if (_active == null || _active.def.isMelee || _isReloading || _active.currentAmmo >= _active.def.magazineSize || _active.reserveAmmo <= 0)
                 return;
             _reloadRoutine = StartCoroutine(ReloadCoroutine());
         }

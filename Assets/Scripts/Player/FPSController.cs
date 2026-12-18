@@ -50,6 +50,12 @@ namespace Revoker
         public int playerBodyLayer = 8;
         public Vector3 thirdPersonOffset = new Vector3(0.52f, 0.24f, -2.35f);
 
+        public static float GlobalSensitivity
+        {
+            get => PlayerPrefs.GetFloat("Revoker_Sens", 0.14f);
+            set => PlayerPrefs.SetFloat("Revoker_Sens", Mathf.Clamp(value, 0.04f, 0.45f));
+        }
+
         public float CurrentHealth { get; private set; }
         public float NormalizedSpeed { get; private set; }
         public bool IsGrounded => _body != null && _body.isGrounded;
@@ -218,7 +224,8 @@ namespace Revoker
                 }
 
                 Vector2 delta = mouse.delta.ReadValue();
-                ApplyLookDelta(delta.x * lookSensitivity, delta.y * lookSensitivity);
+                float sens = GlobalSensitivity;
+                ApplyLookDelta(delta.x * sens, delta.y * sens);
             }
         }
 
@@ -388,7 +395,8 @@ namespace Revoker
             }
             else if (!_isSliding)
             {
-                float targetSpeed = _isCrouching ? crouchSpeed : (sprint ? sprintSpeed : walkSpeed);
+                float weaponMul = weaponSystem != null ? weaponSystem.ActiveMoveSpeedMultiplier : 1f;
+                float targetSpeed = (_isCrouching ? crouchSpeed : (sprint ? sprintSpeed : walkSpeed)) * weaponMul;
                 Vector3 targetVel = wishDir * targetSpeed;
                 float accel = grounded ? groundAccel : airAccel;
 

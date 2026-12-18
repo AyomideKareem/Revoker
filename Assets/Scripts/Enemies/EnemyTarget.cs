@@ -20,6 +20,13 @@ namespace Revoker
         Heavy
     }
 
+    public enum AlertLevel
+    {
+        Unaware,
+        Suspicious,
+        Combat
+    }
+
     public enum TacticalState
     {
         Patrol,
@@ -28,16 +35,17 @@ namespace Revoker
         Flank,
         SeekCover,
         ReloadCover,
-        Suppress
+        Search
     }
 
     /// <summary>
-    /// Coordinated NavMesh tactical squad AI with role archetypes, cover-seeking,
-    /// lateral flanking, magazine reload cycles, ballistic lead prediction, and wall-safe gunfire.
+    /// Zone-aware NavMesh tactical squad AI with gradual awareness (Unaware -> Suspicious -> Combat -> Search),
+    /// stealth backstab vulnerability, cover-seeking, flanking, attacker throttling, and wall-safe gunfire.
     /// </summary>
     public class EnemyTarget : MonoBehaviour, IDamageable
     {
-        [Header("Role & Stats")]
+        [Header("Squad & Role")]
+        public string squadId = "Citadel";
         public EnemyRole role = EnemyRole.Rifleman;
         public EnemyBehavior behavior = EnemyBehavior.PatrolStrafe;
         public float maxHealth = 85f;
@@ -45,13 +53,13 @@ namespace Revoker
 
         [Header("Tactical Movement")]
         public float strafeDistance = 5.5f;
-        public float moveSpeed = 4.0f;
-        public float sprintSpeed = 5.8f;
+        public float moveSpeed = 3.8f;
+        public float sprintSpeed = 5.5f;
         public float preferredRange = 14f;
 
-        [Header("Combat")]
+        [Header("Combat & Perception")]
         public bool canShoot = true;
-        public float fireCooldown = 2.1f;
+        public float fireCooldown = 2.2f;
         public int burstCount = 3;
         public float burstInterval = 0.13f;
         public int magazineSize = 15;
@@ -59,8 +67,8 @@ namespace Revoker
         public float bulletSpeed = 48f;
         public float bulletDamage = 6f;
         public float bulletSpreadDegrees = 2.8f;
-        public float sightRange = 48f;
-        public float leadPredictionFactor = 0.42f;
+        public float sightRange = 30f;
+        public float leadPredictionFactor = 0.40f;
         public Mesh bulletMesh;
 
         [Header("Rig References")]
@@ -75,15 +83,19 @@ namespace Revoker
         public float CurrentHealth { get; private set; }
         public bool IsAlive { get; private set; } = true;
         public TacticalState CurrentState => _state;
+        public AlertLevel CurrentAlertLevel => _alertLevel;
+        public float Awareness => _awareness;
 
         NavMeshAgent _agent;
         AudioSource _gunAudio;
         Vector3 _spawnPos;
         Vector3 _lastKnownPlayerPos;
         float _lastDirectSightTime = -999f;
+        float _awareness;
+        float _searchTimer;
+        AlertLevel _alertLevel = AlertLevel.Unaware;
         float _decisionTimer;
         float _fireTimer;
-        float _crouchTimer;
         float _reloadTimer;
         int _ammoInMag;
         bool _isCrouching;
@@ -107,29 +119,36 @@ namespace Revoker
             {
                 case EnemyRole.Rifleman:
                     maxHealth = 85f; scoreValue = 150;
-                    moveSpeed = 4.0f; sprintSpeed = 5.6f; preferredRange = 16f;
-                    sightRange = 48f; burstCount = 3; magazineSize = 15;
-                    bulletSpeed = 48f; bulletDamage = 6f; bulletSpreadDegrees = 2.7f; leadPredictionFactor = 0.42f;
+                    moveSpeed = 3.8f; sprintSpeed = 5.4f; preferredRange = 15f;
+                    sightRange = 30f; burstCount = 3; magazineSize = 15;
+                    bulletSpeed = 48f; bulletDamage = 6f; bulletSpreadDegrees = 2.8f; leadPredictionFactor = 0.40f;
                     break;
                 case EnemyRole.Flanker:
                     maxHealth = 75f; scoreValue = 175;
-                    moveSpeed = 4.6f; sprintSpeed = 6.4f; preferredRange = 10f;
-                    sightRange = 44f; burstCount = 4; magazineSize = 16;
-                    bulletSpeed = 46f; bulletDamage = 5.5f; bulletSpreadDegrees = 3.4f; leadPredictionFactor = 0.45f;
+                    moveSpeed = 4.4f; sprintSpeed = 6.2f; preferredRange = 10f;
+                    sightRange = 28f; burstCount = 4; magazineSize = 16;
+                    bulletSpeed = 46f; bulletDamage = 5.5f; bulletSpreadDegrees = 3.4f; leadPredictionFactor = 0.44f;
                     break;
                 case EnemyRole.Marksman:
                     maxHealth = 70f; scoreValue = 225;
-                    moveSpeed = 3.4f; sprintSpeed = 4.8f; preferredRange = 30f;
-                    sightRange = 75f; burstCount = 2; fireCooldown = 2.6f; magazineSize = 10;
-                    bulletSpeed = 66f; bulletDamage = 10f; bulletSpreadDegrees = 1.3f; leadPredictionFactor = 0.58f;
+                    moveSpeed = 3.2f; sprintSpeed = 4.6f; preferredRange = 26f;
+                    sightRange = 48f; burstCount = 2; fireCooldown = 2.6f; magazineSize = 10;
+                    bulletSpeed = 64f; bulletDamage = 10f; bulletSpreadDegrees = 1.4f; leadPredictionFactor = 0.55f;
                     break;
                 case EnemyRole.Heavy:
                     maxHealth = 145f; scoreValue = 250;
-                    moveSpeed = 3.1f; sprintSpeed = 4.3f; preferredRange = 18f;
-                    sightRange = 48f; burstCount = 5; burstInterval = 0.11f; magazineSize = 25;
-                    bulletSpeed = 46f; bulletDamage = 6f; bulletSpreadDegrees = 3.6f; leadPredictionFactor = 0.35f;
+                    moveSpeed = 3.0f; sprintSpeed = 4.2f; preferredRange = 16f;
+                    sightRange = 30f; burstCount = 5; burstInterval = 0.11f; magazineSize = 25;
+                    bulletSpeed = 46f; bulletDamage = 6f; bulletSpreadDegrees = 3.6f; leadPredictionFactor = 0.34f;
                     break;
             }
+        }
+
+        public bool IsVulnerableToBackstab(Vector3 attackerForward)
+        {
+            if (_alertLevel != AlertLevel.Combat) return true;
+            Vector3 flatAtk = new Vector3(attackerForward.x, 0f, attackerForward.z).normalized;
+            return Vector3.Dot(transform.forward, flatAtk) > 0.35f;
         }
 
         void Awake()
@@ -177,17 +196,33 @@ namespace Revoker
                 _gunAudio.clip = GameAudio.Instance.ShootClip;
         }
 
-        public void ReceiveSquadAlert(Vector3 position, bool isDirectSight)
+        public void ReceiveSquadAlert(Vector3 position, bool isDirectCombatShout)
         {
             if (!IsAlive) return;
             _lastKnownPlayerPos = position;
-            if (isDirectSight)
-                _lastDirectSightTime = Mathf.Max(_lastDirectSightTime, Time.time - 1.5f);
 
-            if (_state == TacticalState.Patrol)
+            if (isDirectCombatShout)
             {
-                _state = TacticalState.Investigate;
-                SetDestinationSafe(position, sprintSpeed);
+                _awareness = 1f;
+                _alertLevel = AlertLevel.Combat;
+                _lastDirectSightTime = Mathf.Max(_lastDirectSightTime, Time.time - 1.5f);
+                if (_state == TacticalState.Patrol || _state == TacticalState.Search)
+                {
+                    _state = TacticalState.Investigate;
+                    SetDestinationSafe(position, sprintSpeed);
+                }
+            }
+            else if (_alertLevel != AlertLevel.Combat)
+            {
+                // Gunshot heard nearby -> become Suspicious & investigate cautiously (no instant wallhack)
+                _awareness = Mathf.Clamp(_awareness + 0.55f, 0.35f, 0.92f);
+                _alertLevel = AlertLevel.Suspicious;
+                _searchTimer = 6f;
+                if (_state == TacticalState.Patrol)
+                {
+                    _state = TacticalState.Investigate;
+                    SetDestinationSafe(position, moveSpeed * 0.9f);
+                }
             }
         }
 
@@ -206,12 +241,12 @@ namespace Revoker
             }
 
             var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
-            bool hasSight = CheckPlayerVisibility(player);
+            bool hasSight = UpdatePerception(player, dt);
 
             _decisionTimer -= dt;
             if (_decisionTimer <= 0f)
             {
-                _decisionTimer = Random.Range(0.30f, 0.48f);
+                _decisionTimer = Random.Range(0.32f, 0.48f);
                 EvaluateTacticalState(player, hasSight);
             }
 
@@ -242,34 +277,93 @@ namespace Revoker
             weaponHolder.rotation = Quaternion.LookRotation(aimDir, Vector3.up);
         }
 
-        bool CheckPlayerVisibility(FPSController player)
+        bool UpdatePerception(FPSController player, float dt)
         {
             if (player == null) return false;
+
             Vector3 safeOrigin = GetSafeFireOrigin();
             Vector3 target = player.transform.position + Vector3.up * 1.15f;
             Vector3 delta = target - safeOrigin;
             float dist = delta.magnitude;
-            if (dist > sightRange) return false;
 
-            // 150-deg forward vision cone (or 360-deg close awareness within 11m / already alerted)
-            bool recentlyAlerted = (Time.time - _lastDirectSightTime) < 6f;
-            if (!recentlyAlerted && dist > 11f)
+            bool canSee = false;
+            if (dist <= sightRange)
             {
                 Vector3 flatDir = new Vector3(delta.x, 0f, delta.z).normalized;
-                if (Vector3.Dot(transform.forward, flatDir) < 0.25f)
-                    return false;
+                float dot = Vector3.Dot(transform.forward, flatDir);
+
+                // In Combat, wider 160-deg awareness; Unaware/Suspicious uses 115-deg vision cone
+                bool inVisionCone = _alertLevel == AlertLevel.Combat ? (dot > 0.15f || dist < 10f) : (dot > 0.53f);
+                // Sprinting loudly right behind an enemy (<4m) alerts them, walking/crouching behind does NOT!
+                bool heardFootstepsBehind = dist < 4.0f && player.CurrentHorizontalSpeed > 5.5f;
+
+                if ((inVisionCone || heardFootstepsBehind) && HasClearLineOfSight(safeOrigin, target))
+                    canSee = true;
             }
 
-            if (!HasClearLineOfSight(safeOrigin, target))
-                return false;
+            if (canSee)
+            {
+                _lastKnownPlayerPos = player.transform.position;
+                _lastDirectSightTime = Time.time;
 
-            _lastKnownPlayerPos = player.transform.position;
-            _lastDirectSightTime = Time.time;
-            SquadCoordinator.Instance?.ReportPlayerSpotted(player.transform.position, this);
-            return true;
+                float distFactor = dist < 6f ? 2.8f : (dist < 18f ? 0.90f : 0.42f);
+                float stealthMul = (player.IsCrouching || player.IsSliding) ? 0.55f : 1f;
+                float roleMul = role == EnemyRole.Marksman ? 1.3f : 1f;
+                _awareness = Mathf.Min(1f, _awareness + distFactor * stealthMul * roleMul * dt);
+
+                if (_awareness >= 1f)
+                {
+                    if (_alertLevel != AlertLevel.Combat)
+                    {
+                        _alertLevel = AlertLevel.Combat;
+                        SquadCoordinator.Instance?.ReportPlayerSpotted(player.transform.position, this);
+                    }
+                    else
+                    {
+                        // Keep same-squad intel fresh while actively in sight
+                        SquadCoordinator.Instance?.ReportPlayerSpotted(player.transform.position, this);
+                    }
+                }
+                else if (_awareness >= 0.25f && _alertLevel == AlertLevel.Unaware)
+                {
+                    _alertLevel = AlertLevel.Suspicious;
+                    _searchTimer = 5f;
+                }
+                return _alertLevel == AlertLevel.Combat;
+            }
+
+            // Not currently seeing player -> de-escalate cleanly over time
+            float unseenSec = Time.time - _lastDirectSightTime;
+            if (_alertLevel == AlertLevel.Combat && unseenSec > 6.5f)
+            {
+                _alertLevel = AlertLevel.Suspicious;
+                _state = TacticalState.Search;
+                _searchTimer = 5.5f;
+                SquadCoordinator.Instance?.ReleaseAttackSlot(this);
+            }
+            else if (_alertLevel == AlertLevel.Suspicious)
+            {
+                _searchTimer -= dt;
+                if (_searchTimer <= 0f)
+                {
+                    _awareness = Mathf.MoveTowards(_awareness, 0f, 0.35f * dt);
+                    if (_awareness <= 0.05f)
+                    {
+                        _awareness = 0f;
+                        _alertLevel = AlertLevel.Unaware;
+                        _state = TacticalState.Patrol;
+                    }
+                }
+            }
+            else if (_alertLevel == AlertLevel.Unaware && _awareness > 0f)
+            {
+                _awareness = Mathf.MoveTowards(_awareness, 0f, 0.25f * dt);
+            }
+
+            return false;
         }
 
-        void EvaluateTacticalState(FPSController player, bool hasSight)
+        void EvaluateTacticalState(FPSController player, bool hasCombatSight)
         {
             if (player == null) return;
 
@@ -284,11 +378,11 @@ namespace Revoker
                 }
                 _ammoInMag = magazineSize;
                 _isCrouching = false;
-                _state = hasSight ? TacticalState.Engage : TacticalState.Investigate;
+                _state = hasCombatSight ? TacticalState.Engage : TacticalState.Search;
             }
 
-            // 2. Need reload -> seek cover if possible
-            if (_ammoInMag <= 0)
+            // 2. Need reload -> seek cover
+            if (_ammoInMag <= 0 && _alertLevel == AlertLevel.Combat)
             {
                 if (TryFindCoverPoint(player.transform.position, out Vector3 coverPt))
                 {
@@ -306,7 +400,6 @@ namespace Revoker
                 return;
             }
 
-            // 3. Arrived at cover while seeking cover -> crouch & reload/recover
             if (_state == TacticalState.SeekCover)
             {
                 if (_agent == null || !_agent.isOnNavMesh || _agent.remainingDistance <= 0.9f)
@@ -319,15 +412,15 @@ namespace Revoker
                 return;
             }
 
-            float distToPlayer = Vector3.Distance(transform.position, player.transform.position);
-
-            if (hasSight)
+            // 3. Active Combat with direct sight
+            if (hasCombatSight)
             {
                 _isCrouching = false;
+                float distToPlayer = Vector3.Distance(transform.position, player.transform.position);
+
                 if (role == EnemyRole.Marksman)
                 {
                     _state = TacticalState.Engage;
-                    // Micro-strafe along high ground catwalk
                     Vector3 side = transform.right * (Random.value > 0.5f ? 2.4f : -2.4f);
                     if (NavMesh.SamplePosition(_spawnPos + side, out var hit, 3f, NavMesh.AllAreas))
                         SetDestinationSafe(hit.position, moveSpeed);
@@ -337,7 +430,7 @@ namespace Revoker
                     _state = TacticalState.Flank;
                     int flankSide = SquadCoordinator.Instance != null ? SquadCoordinator.Instance.GetAssignedFlankSide(this) : 1;
                     if (flankSide == 0) flankSide = Random.value > 0.5f ? 1 : -1;
-                    Vector3 flankPt = player.transform.position + player.transform.right * (flankSide * 8.5f) - player.transform.forward * 2f;
+                    Vector3 flankPt = player.transform.position + player.transform.right * (flankSide * 8f) - player.transform.forward * 2f;
                     if (NavMesh.SamplePosition(flankPt, out var hit, 8f, NavMesh.AllAreas))
                         SetDestinationSafe(hit.position, sprintSpeed);
                     else
@@ -349,13 +442,12 @@ namespace Revoker
                     int slot = SquadCoordinator.Instance != null ? SquadCoordinator.Instance.GetAssignedFlankSide(this) : 0;
                     if (distToPlayer > preferredRange + 5f && role != EnemyRole.Heavy)
                     {
-                        Vector3 advance = player.transform.position + player.transform.right * (slot * 5.5f);
+                        Vector3 advance = player.transform.position + player.transform.right * (slot * 5f);
                         SetDestinationSafe(advance, sprintSpeed);
                     }
                     else
                     {
-                        // Tactical combat strafe around current position
-                        Vector3 strafeTarget = transform.position + transform.right * ((slot != 0 ? slot : (Random.value > 0.5f ? 1 : -1)) * Random.Range(2.5f, 5f));
+                        Vector3 strafeTarget = transform.position + transform.right * ((slot != 0 ? slot : (Random.value > 0.5f ? 1 : -1)) * Random.Range(2.5f, 4.5f));
                         if (NavMesh.SamplePosition(strafeTarget, out var hit, 4f, NavMesh.AllAreas))
                             SetDestinationSafe(hit.position, moveSpeed);
                     }
@@ -363,33 +455,34 @@ namespace Revoker
                 return;
             }
 
-            // No direct sight right now
-            bool hasRecentIntel = (Time.time - _lastDirectSightTime) < 4.5f;
-            if (hasRecentIntel && role != EnemyRole.Marksman)
+            // 4. Suspicious or Searching last known spot (localized — NO map-wide chase!)
+            if (_alertLevel == AlertLevel.Combat || _alertLevel == AlertLevel.Suspicious)
             {
-                _state = TacticalState.Investigate;
                 _isCrouching = false;
-                int slot = SquadCoordinator.Instance != null ? SquadCoordinator.Instance.GetAssignedFlankSide(this) : 0;
-                Vector3 huntPt = _lastKnownPlayerPos + Vector3.right * (slot * 3.5f);
-                SetDestinationSafe(huntPt, sprintSpeed);
-            }
-            else if (SquadCoordinator.Instance != null && SquadCoordinator.Instance.HasIntel && role != EnemyRole.Marksman)
-            {
-                _state = TacticalState.Investigate;
-                _isCrouching = false;
-                SetDestinationSafe(SquadCoordinator.Instance.LastKnownPlayerPos, moveSpeed);
-            }
-            else
-            {
-                _state = TacticalState.Patrol;
-                _isCrouching = false;
-                if (_agent != null && _agent.isOnNavMesh && (!_agent.hasPath || _agent.remainingDistance < 0.8f))
+                if (role != EnemyRole.Marksman)
                 {
-                    Vector2 rnd = Random.insideUnitCircle * strafeDistance;
-                    Vector3 patrolTarget = _spawnPos + new Vector3(rnd.x, 0f, rnd.y);
-                    if (NavMesh.SamplePosition(patrolTarget, out var hit, 4f, NavMesh.AllAreas))
-                        SetDestinationSafe(hit.position, moveSpeed * 0.7f);
+                    _state = _alertLevel == AlertLevel.Combat ? TacticalState.Investigate : TacticalState.Search;
+                    float spd = _alertLevel == AlertLevel.Combat ? sprintSpeed * 0.9f : moveSpeed * 0.85f;
+                    if (_agent != null && _agent.isOnNavMesh && (!_agent.hasPath || _agent.remainingDistance < 1.1f))
+                    {
+                        Vector3 targetPos = _lastKnownPlayerPos;
+                        if (SquadCoordinator.Instance != null && SquadCoordinator.Instance.TryGetSquadIntel(squadId, out var sqPos))
+                            targetPos = sqPos;
+                        SetDestinationSafe(targetPos, spd);
+                    }
                 }
+                return;
+            }
+
+            // 5. Calm sector Patrol (Unaware)
+            _state = TacticalState.Patrol;
+            _isCrouching = false;
+            if (_agent != null && _agent.isOnNavMesh && (!_agent.hasPath || _agent.remainingDistance < 0.8f))
+            {
+                Vector2 rnd = Random.insideUnitCircle * strafeDistance;
+                Vector3 patrolTarget = _spawnPos + new Vector3(rnd.x, 0f, rnd.y);
+                if (NavMesh.SamplePosition(patrolTarget, out var hit, 4f, NavMesh.AllAreas))
+                    SetDestinationSafe(hit.position, moveSpeed * 0.55f);
             }
         }
 
@@ -406,7 +499,6 @@ namespace Revoker
                 if (!NavMesh.SamplePosition(sample, out var hit, 3.5f, NavMesh.AllAreas))
                     continue;
 
-                // True geometric cover: no LoS from crouch height at candidate to threat
                 if (!HasClearLineOfSight(hit.position + Vector3.up * 1.15f, threatEye))
                 {
                     float dist = Vector3.Distance(transform.position, hit.position);
@@ -436,18 +528,17 @@ namespace Revoker
             _agent.ResetPath();
         }
 
-        void UpdateFacingAndAnimation(FPSController player, bool hasSight, float dt)
+        void UpdateFacingAndAnimation(FPSController player, bool hasCombatSight, float dt)
         {
             if (_reloadTimer > 0f) _reloadTimer -= dt;
-            if (_crouchTimer > 0f) _crouchTimer -= dt;
 
             Vector3 lookDir = Vector3.zero;
-            if (hasSight && player != null)
+            if (hasCombatSight && player != null)
                 lookDir = player.transform.position - transform.position;
+            else if (_alertLevel == AlertLevel.Suspicious)
+                lookDir = _lastKnownPlayerPos - transform.position;
             else if (_agent != null && _agent.velocity.sqrMagnitude > 0.15f)
                 lookDir = _agent.velocity;
-            else if (_state == TacticalState.Investigate)
-                lookDir = _lastKnownPlayerPos - transform.position;
 
             lookDir.y = 0f;
             if (lookDir.sqrMagnitude > 0.01f)
@@ -468,13 +559,21 @@ namespace Revoker
             }
         }
 
-        void UpdateCombat(FPSController player, bool hasSight, float dt)
+        void UpdateCombat(FPSController player, bool hasCombatSight, float dt)
         {
             if (!canShoot || player == null || _isFiringBurst || _state == TacticalState.ReloadCover || _ammoInMag <= 0)
                 return;
 
             _fireTimer -= dt;
-            if (_fireTimer > 0f || !hasSight) return;
+            if (_fireTimer > 0f || !hasCombatSight || _alertLevel != AlertLevel.Combat)
+                return;
+
+            // Respect squad attacker slot limit so combat stays readable
+            if (SquadCoordinator.Instance != null && !SquadCoordinator.Instance.TryClaimAttackSlot(this))
+            {
+                _fireTimer = 0.45f;
+                return;
+            }
 
             StartCoroutine(FireBurstCoroutine(player));
         }
@@ -493,7 +592,6 @@ namespace Revoker
                 if (!HasClearLineOfSight(safeOrigin, rawTarget))
                     break;
 
-                // Smart ballistic lead prediction against fast wallrunning/sliding players
                 float dist = Vector3.Distance(safeOrigin, rawTarget);
                 float leadTime = Mathf.Clamp(dist / Mathf.Max(10f, bulletSpeed), 0f, 0.42f) * leadPredictionFactor;
                 Vector3 playerVel = player.CurrentVelocity;
@@ -588,15 +686,23 @@ namespace Revoker
             if (_flashRoutine != null) StopCoroutine(_flashRoutine);
             _flashRoutine = StartCoroutine(HitFeedbackCoroutine());
 
+            if (CurrentHealth <= 0f)
+            {
+                Die();
+                return;
+            }
+
+            // Survived hit -> immediately snap to Combat and alert same-squad mates
             var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
             if (player != null)
             {
+                _awareness = 1f;
+                _alertLevel = AlertLevel.Combat;
                 _lastKnownPlayerPos = player.transform.position;
                 _lastDirectSightTime = Time.time;
                 SquadCoordinator.Instance?.ReportPlayerSpotted(player.transform.position, this);
 
-                // Tactical retreat to cover when hurt below 50% HP
-                if (CurrentHealth > 0f && CurrentHealth < maxHealth * 0.5f && _state != TacticalState.SeekCover && _state != TacticalState.ReloadCover)
+                if (CurrentHealth < maxHealth * 0.5f && _state != TacticalState.SeekCover && _state != TacticalState.ReloadCover)
                 {
                     if (TryFindCoverPoint(player.transform.position, out Vector3 coverPt))
                     {
@@ -605,9 +711,6 @@ namespace Revoker
                     }
                 }
             }
-
-            if (CurrentHealth <= 0f)
-                Die();
         }
 
         IEnumerator HitFeedbackCoroutine()

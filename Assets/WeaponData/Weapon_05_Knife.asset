@@ -1,0 +1,53 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edeabd04f914e0f4d9805c44ffa584d7, type: 3}
+  m_Name: Weapon_05_Knife
+  m_EditorClassIdentifier: Assembly-CSharp::Revoker.WeaponDefinition
+  weaponId: knife
+  displayName: K-BAR TACTICAL
+  silhouetteIcon: {fileID: -3100036266209806368, guid: 7e5e5814b1b161045a9f59dc5a36a698, type: 3}
+  gunPrefab: {fileID: 6080156111949227212, guid: 62126e8a173f0b843b2e77cfcc89498f, type: 3}
+  additionalMeshesPrefab: {fileID: 0}
+  magazineChildName: 
+  armsController: {fileID: 0}
+  gunController: {fileID: 0}
+  armsLocalOffset: {x: 0.08, y: 0, z: -0.03}
+  muzzleLocalOffset: {x: -0.63, y: 0.14, z: 0}
+  muzzleFlashScale: 0.24
+  fireMode: 1
+  damage: 65
+  critMultiplier: 2
+  pelletsPerShot: 1
+  fireInterval: 0.42
+  range: 120
+  muzzleVelocity: 115
+  bulletGravityScale: 0.35
+  hipSpreadDegrees: 0.9
+  adsSpreadDegrees: 0.15
+  projectileMesh: {fileID: 0}
+  shellMesh: {fileID: 0}
+  magazineSize: 0
+  startingReserve: 0
+  pickupAmmoAmount: 0
+  reloadDuration: 1.15
+  adsFov: 70
+  adsSpeed: 12
+  cameraRecoilPitch: 1.1
+  cameraRecoilYaw: 0.35
+  viewmodelRecoilKick: 0.025
+  audioPitch: 1
+  audioGain: 0.55
+  isMelee: 1
+  meleeRange: 2.6
+  meleeRadius: 0.52
+  backstabDamage: 160
+  moveSpeedMultiplier: 1.15

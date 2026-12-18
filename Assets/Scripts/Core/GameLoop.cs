@@ -31,6 +31,7 @@ namespace Revoker
         public WeaponSystem Weapon { get; private set; }
         public int EnemiesTotal { get; private set; }
         public int EnemiesRemaining => _enemies.Count;
+        public int EnemiesDefeated { get; private set; }
         public int Score { get; private set; }
         public float ElapsedSeconds { get; private set; }
 
@@ -94,10 +95,15 @@ namespace Revoker
         public void NotifyEnemyDefeated(EnemyTarget enemy, int points)
         {
             _enemies.Remove(enemy);
+            EnemiesDefeated++;
             Score += points;
             ProgressChanged?.Invoke(EnemiesRemaining, EnemiesTotal, Score);
             if (GameShell.Instance != null)
-                GameShell.Instance.ShowBannerToast($"+{points} TARGET DOWN", Palette.HitConfirm);
+            {
+                string targetLabel = enemy != null ? enemy.name.Replace("_", " ").ToUpperInvariant() : "HOSTILE";
+                GameShell.Instance.PushKillFeed(targetLabel, points);
+                GameShell.Instance.ShowBannerToast($"+{points}  HOSTILE ELIMINATED", Palette.MilBrass);
+            }
 
             if (State == RunState.Running && _enemies.Count == 0)
                 Win();

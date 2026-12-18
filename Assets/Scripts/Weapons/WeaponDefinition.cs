@@ -59,5 +59,12 @@ namespace Revoker
         [Header("Audio")]
         public float audioPitch = 1.0f;
         public float audioGain = 0.55f;
+
+        [Header("Melee")]
+        public bool isMelee;
+        public float meleeRange = 2.6f;
+        public float meleeRadius = 0.52f;
+        public float backstabDamage = 160f;
+        public float moveSpeedMultiplier = 1.0f;
     }
 }

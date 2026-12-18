@@ -39,6 +39,17 @@ namespace Revoker
         public static readonly Color HitConfirm = Hex("#F4C95D");
         public static readonly Color DamageFlash = Hex("#E63946");
 
+        // Call of Duty Military-Tactical UI Palette
+        public static readonly Color MilBgDark = Hex("#0B0E0C");
+        public static readonly Color MilPanel = Hex("#151C17");
+        public static readonly Color MilBorder = Hex("#2F3C31");
+        public static readonly Color MilOlive = Hex("#6D8B55");
+        public static readonly Color MilOliveBright = Hex("#95B574");
+        public static readonly Color MilBrass = Hex("#D6B265");
+        public static readonly Color MilSand = Hex("#ECE8DC");
+        public static readonly Color MilMuted = Hex("#8B9689");
+        public static readonly Color MilAlert = Hex("#D93A32");
+
         public static Color WithAlpha(Color c, float alpha) => new Color(c.r, c.g, c.b, alpha);
 
         static Color Hex(string hex)

@@ -59,6 +59,9 @@ namespace Revoker
         AudioClip _wallStepClip;
         AudioClip _launchPadClip;
         AudioClip _vaultClip;
+        AudioClip _knifeSlashClip;
+        AudioClip _knifeHitClip;
+        AudioClip _knifeClinkClip;
 
         const int SampleRate = 44100;
 
@@ -115,6 +118,9 @@ namespace Revoker
         public void PlayWallRunStep() => PlaySfx(_wallStepClip, 0.34f, Random.Range(0.92f, 1.12f));
         public void PlayLaunchPad() => PlaySfx(_launchPadClip, 0.72f, Random.Range(0.98f, 1.04f));
         public void PlayVault() => PlaySfx(_vaultClip, 0.45f, Random.Range(0.95f, 1.05f));
+        public void PlayKnifeSlash() => PlaySfx(_knifeSlashClip, 0.55f, Random.Range(0.94f, 1.12f));
+        public void PlayKnifeHit(bool stealthKill) => PlaySfx(_knifeHitClip, stealthKill ? 0.80f : 0.65f, stealthKill ? 0.88f : Random.Range(0.96f, 1.08f));
+        public void PlayKnifeWallClink() => PlaySfx(_knifeClinkClip, 0.52f, Random.Range(0.92f, 1.15f));
 
         void PlaySfx(AudioClip clip, float baseVol, float pitch)
         {
@@ -140,6 +146,9 @@ namespace Revoker
             _wallStepClip = CreateToneEnvelope("SFX_WallStep", 0.07f, 190f, 95f, 0.5f, true);
             _launchPadClip = CreateToneEnvelope("SFX_LaunchPad", 0.32f, 160f, 980f, 0.75f, true);
             _vaultClip = CreateNoiseBurst("SFX_Vault", 0.12f, 0.5f);
+            _knifeSlashClip = CreateNoiseBurst("SFX_KnifeSlash", 0.14f, 0.68f);
+            _knifeHitClip = CreateToneEnvelope("SFX_KnifeHit", 0.16f, 420f, 110f, 0.82f, true);
+            _knifeClinkClip = CreateDoublePing("SFX_KnifeClink", 0.11f, 2200f, 3150f);
         }
 
         static void ApplyEdgeFade(float[] samples)
