@@ -53,6 +53,7 @@ namespace Revoker
         float _spreadKick;
         Vector3 _recoilOffset;
         Coroutine _reloadRoutine;
+        bool _firstPersonVisible = true;
 
         public WeaponDefinition ActiveDefinition => _active?.def;
         public int ActiveIndex => _activeIndex;
@@ -263,6 +264,7 @@ namespace Revoker
             _activeIndex = index;
             _active = _rigs[index];
             _active.root.SetActive(true);
+            ApplyViewVisibility(_active);
             _nextFireTime = Time.time + 0.18f;
 
             _active.armsAnimator?.Rebind();
@@ -271,6 +273,19 @@ namespace Revoker
 
             WeaponSwitched?.Invoke(_activeIndex, _active.def);
             AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, false);
+        }
+
+        public void SetFirstPersonVisible(bool visible)
+        {
+            _firstPersonVisible = visible;
+            if (_active != null) ApplyViewVisibility(_active);
+        }
+
+        void ApplyViewVisibility(RuntimeWeapon rig)
+        {
+            if (rig?.root == null) return;
+            foreach (var r in rig.root.GetComponentsInChildren<Renderer>(true))
+                r.enabled = _firstPersonVisible;
         }
 
         void HandleAimAndFireInput()

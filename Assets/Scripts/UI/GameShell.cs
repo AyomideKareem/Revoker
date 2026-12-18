@@ -297,7 +297,7 @@ namespace Revoker
                 Application.Quit();
             });
 
-            _titlePromptText = CreateStyledText(_titleRoot.transform, "Prompt", "WASD MOVE  |  LMB FIRE  |  RMB ADS  |  1-4 WEAPONS  |  R RELOAD  |  ESC PAUSE", 19, TextAlignmentOptions.Center, Palette.TextLight);
+            _titlePromptText = CreateStyledText(_titleRoot.transform, "Prompt", "WASD MOVE  |  LMB FIRE  |  RMB ADS  |  1-4 WEAPONS  |  V 1P/3P VIEW  |  ESC PAUSE", 18, TextAlignmentOptions.Center, Palette.TextLight);
             SetRect(_titlePromptText.rectTransform, new Vector2(0.1f, 0.08f), new Vector2(0.9f, 0.16f), Vector2.zero, Vector2.zero);
         }
 

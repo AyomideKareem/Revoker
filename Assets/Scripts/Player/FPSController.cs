@@ -31,11 +31,18 @@ namespace Revoker
         [Header("Health")]
         public float maxHealth = 100f;
 
+        [Header("Character Body & Perspective")]
+        public PlayerBodyController bodyController;
+        public WeaponSystem weaponSystem;
+        public int playerBodyLayer = 8;
+        public Vector3 thirdPersonOffset = new Vector3(0.52f, 0.24f, -2.35f);
+
         public float CurrentHealth { get; private set; }
         public float NormalizedSpeed { get; private set; }
         public bool IsGrounded => _body != null && _body.isGrounded;
         public float Yaw => _yaw;
         public float Pitch => _pitch;
+        public bool IsThirdPerson => _isThirdPerson;
 
         public event Action<float, float> HealthChanged;
         public event Action Damaged;
@@ -49,6 +56,8 @@ namespace Revoker
         float _pivotBaseY;
         float _landingDip;
         bool _wasGrounded = true;
+        bool _isThirdPerson;
+        Camera _cam;
 
         // Optional verification drive hooks
         Vector2 _scriptMove;
@@ -74,6 +83,10 @@ namespace Revoker
 
         void Start()
         {
+            _cam = Camera.main;
+            if (bodyController == null) bodyController = GetComponentInChildren<PlayerBodyController>(true);
+            if (weaponSystem == null) weaponSystem = GetComponentInChildren<WeaponSystem>(true);
+            ApplyPerspective();
             HealthChanged?.Invoke(CurrentHealth, maxHealth);
         }
 
@@ -82,8 +95,56 @@ namespace Revoker
             if (GameLoop.Instance != null && GameLoop.Instance.State != RunState.Running)
                 return;
 
+            if (Keyboard.current != null && Keyboard.current.vKey.wasPressedThisFrame)
+                SetThirdPerson(!_isThirdPerson);
+
             HandleLook();
             HandleMove();
+            UpdateCameraPerspectivePosition();
+        }
+
+        public void SetThirdPerson(bool enabled)
+        {
+            _isThirdPerson = enabled;
+            ApplyPerspective();
+        }
+
+        void ApplyPerspective()
+        {
+            if (_cam == null) _cam = Camera.main;
+            if (_cam != null)
+            {
+                int mask = 1 << playerBodyLayer;
+                if (_isThirdPerson) _cam.cullingMask |= mask;
+                else _cam.cullingMask &= ~mask;
+            }
+            if (weaponSystem != null)
+                weaponSystem.SetFirstPersonVisible(!_isThirdPerson);
+        }
+
+        void UpdateCameraPerspectivePosition()
+        {
+            if (_cam == null || cameraPivot == null) return;
+            Vector3 desiredLocal = Vector3.zero;
+            if (_isThirdPerson)
+            {
+                Vector3 worldPivot = cameraPivot.position;
+                Vector3 worldTarget = cameraPivot.TransformPoint(thirdPersonOffset);
+                Vector3 delta = worldTarget - worldPivot;
+                float dist = delta.magnitude;
+                if (dist > 0.05f && Physics.SphereCast(worldPivot, 0.18f, delta / dist, out var hit, dist, ~(1 << playerBodyLayer), QueryTriggerInteraction.Ignore))
+                {
+                    if (hit.collider.GetComponentInParent<FPSController>() == null)
+                        desiredLocal = thirdPersonOffset.normalized * Mathf.Max(0.4f, hit.distance - 0.12f);
+                    else
+                        desiredLocal = thirdPersonOffset;
+                }
+                else
+                {
+                    desiredLocal = thirdPersonOffset;
+                }
+            }
+            _cam.transform.localPosition = Vector3.Lerp(_cam.transform.localPosition, desiredLocal, Time.deltaTime * 14f);
         }
 
         void HandleLook()
