@@ -1,0 +1,293 @@
+using UnityEngine;
+
+namespace Revoker
+{
+    /// <summary>
+    /// Procedural PCM audio synthesizer and mixer gain controller.
+    /// Guarantees zero-silence placeholders with smooth 5 ms fade envelopes.
+    /// </summary>
+    public class GameAudio : MonoBehaviour
+    {
+        public static GameAudio Instance { get; private set; }
+
+        public static float MusicVol
+        {
+            get => _musicVol;
+            set
+            {
+                _musicVol = Mathf.Clamp01(value);
+                if (Instance != null) Instance.ApplyVolumes();
+            }
+        }
+
+        public static float SFXVol
+        {
+            get => _sfxVol;
+            set => _sfxVol = Mathf.Clamp01(value);
+        }
+
+        public static bool Ducked
+        {
+            get => _ducked;
+            set
+            {
+                _ducked = value;
+                if (Instance != null) Instance.ApplyVolumes();
+            }
+        }
+
+        static float _musicVol = 0.45f;
+        static float _sfxVol = 0.85f;
+        static bool _ducked;
+
+        AudioSource _sfxSource;
+        AudioSource _ambientSource;
+
+        AudioClip _shootClip;
+        AudioClip _hitClip;
+        AudioClip _critClip;
+        AudioClip _reloadClip;
+        AudioClip _destroyClip;
+        AudioClip _hurtClip;
+        AudioClip _pickupClip;
+        AudioClip _milestoneClip;
+        AudioClip _uiClickClip;
+        AudioClip _ambientClip;
+
+        const int SampleRate = 44100;
+
+        public static GameAudio EnsureExists()
+        {
+            if (Instance != null) return Instance;
+            var go = new GameObject("GameAudio");
+            return go.AddComponent<GameAudio>();
+        }
+
+        void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+
+            Instance = this;
+            DontDestroyOnLoad(gameObject);
+
+            _sfxSource = gameObject.AddComponent<AudioSource>();
+            _sfxSource.playOnAwake = false;
+            _sfxSource.spatialBlend = 0f;
+
+            _ambientSource = gameObject.AddComponent<AudioSource>();
+            _ambientSource.loop = true;
+            _ambientSource.spatialBlend = 0f;
+
+            SynthesizeAll();
+            _ambientSource.clip = _ambientClip;
+            ApplyVolumes();
+            _ambientSource.Play();
+        }
+
+        void ApplyVolumes()
+        {
+            if (_ambientSource == null) return;
+            float duckMul = _ducked ? 0.5f : 1f;
+            _ambientSource.volume = _musicVol * 0.28f * duckMul;
+        }
+
+        public void PlayShoot() => PlaySfx(_shootClip, 0.55f, Random.Range(0.94f, 1.06f));
+        public void PlayHit(bool critical) => PlaySfx(critical ? _critClip : _hitClip, critical ? 0.65f : 0.45f, Random.Range(0.96f, 1.04f));
+        public void PlayReload() => PlaySfx(_reloadClip, 0.5f, 1f);
+        public void PlayEnemyDestroy() => PlaySfx(_destroyClip, 0.65f, Random.Range(0.92f, 1.08f));
+        public void PlayPlayerHurt() => PlaySfx(_hurtClip, 0.7f, Random.Range(0.95f, 1.05f));
+        public void PlayPickup() => PlaySfx(_pickupClip, 0.55f, Random.Range(0.92f, 1.08f));
+        public void PlayMilestone() => PlaySfx(_milestoneClip, 0.7f, 1f);
+        public void PlayUiClick() => PlaySfx(_uiClickClip, 0.4f, 1f);
+
+        void PlaySfx(AudioClip clip, float baseVol, float pitch)
+        {
+            if (clip == null || _sfxSource == null) return;
+            _sfxSource.pitch = pitch;
+            _sfxSource.PlayOneShot(clip, baseVol * _sfxVol);
+        }
+
+        void SynthesizeAll()
+        {
+            _shootClip = CreateShootClip();
+            _hitClip = CreateToneEnvelope("SFX_Hit", 0.06f, 1180f, 820f, 0.6f, false);
+            _critClip = CreateDoublePing("SFX_Crit", 0.13f, 1320f, 1760f);
+            _reloadClip = CreateReloadClip();
+            _destroyClip = CreateToneEnvelope("SFX_Destroy", 0.24f, 340f, 75f, 0.75f, true);
+            _hurtClip = CreateToneEnvelope("SFX_Hurt", 0.18f, 160f, 55f, 0.8f, true);
+            _pickupClip = CreateToneEnvelope("SFX_Pickup", 0.10f, 880f, 1320f, 0.55f, false);
+            _milestoneClip = CreateMilestoneClip();
+            _uiClickClip = CreateNoiseBurst("SFX_UiClick", 0.025f, 0.45f);
+            _ambientClip = CreateAmbientBed();
+        }
+
+        static void ApplyEdgeFade(float[] samples)
+        {
+            int fade = Mathf.Min(samples.Length / 4, (int)(0.005f * SampleRate));
+            for (int i = 0; i < fade; i++)
+            {
+                float w = (float)i / fade;
+                samples[i] *= w;
+                samples[samples.Length - 1 - i] *= w;
+            }
+        }
+
+        static AudioClip BuildClip(string name, float[] samples)
+        {
+            ApplyEdgeFade(samples);
+            var clip = AudioClip.Create(name, samples.Length, 1, SampleRate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
+        static AudioClip CreateShootClip()
+        {
+            int len = (int)(0.14f * SampleRate);
+            float[] data = new float[len];
+            var rng = new System.Random(42);
+            float phase = 0f;
+            float lp = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / len;
+                float freq = Mathf.Lerp(260f, 65f, Mathf.Pow(t, 0.45f));
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float body = Mathf.Sin(phase) * Mathf.Exp(-t * 14f);
+                float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, noise, 0.35f);
+                float snap = lp * Mathf.Exp(-t * 22f);
+                data[i] = Mathf.Clamp(body * 0.7f + snap * 0.65f, -0.95f, 0.95f);
+            }
+            return BuildClip("SFX_Shoot", data);
+        }
+
+        static AudioClip CreateToneEnvelope(string name, float duration, float fStart, float fEnd, float gain, bool addNoise)
+        {
+            int len = (int)(duration * SampleRate);
+            float[] data = new float[len];
+            var rng = new System.Random(101);
+            float phase = 0f;
+            float lp = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / len;
+                float freq = Mathf.Lerp(fStart, fEnd, t);
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float env = Mathf.Pow(1f - t, 1.5f);
+                float sample = Mathf.Sin(phase) * env;
+                if (addNoise)
+                {
+                    lp = Mathf.Lerp(lp, (float)(rng.NextDouble() * 2.0 - 1.0), 0.18f);
+                    sample = sample * 0.65f + lp * env * 0.45f;
+                }
+                data[i] = Mathf.Clamp(sample * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data);
+        }
+
+        static AudioClip CreateDoublePing(string name, float duration, float f1, float f2)
+        {
+            int len = (int)(duration * SampleRate);
+            float[] data = new float[len];
+            float p1 = 0f, p2 = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / len;
+                p1 += 2f * Mathf.PI * f1 / SampleRate;
+                p2 += 2f * Mathf.PI * f2 / SampleRate;
+                float e1 = t < 0.5f ? Mathf.Pow(1f - t * 2f, 1.4f) : 0f;
+                float e2 = t >= 0.35f ? Mathf.Pow(1f - (t - 0.35f) / 0.65f, 1.4f) : 0f;
+                data[i] = Mathf.Clamp((Mathf.Sin(p1) * e1 + Mathf.Sin(p2) * e2) * 0.55f, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data);
+        }
+
+        static AudioClip CreateReloadClip()
+        {
+            int len = (int)(0.35f * SampleRate);
+            float[] data = new float[len];
+            var rng = new System.Random(77);
+            float lp = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float sec = (float)i / SampleRate;
+                float n = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, n, 0.4f);
+                float click1 = sec < 0.04f ? Mathf.Exp(-sec * 80f) : 0f;
+                float click2 = (sec >= 0.22f && sec < 0.28f) ? Mathf.Exp(-(sec - 0.22f) * 70f) : 0f;
+                float tone = Mathf.Sin(2f * Mathf.PI * 520f * sec) * click2 * 0.5f;
+                data[i] = Mathf.Clamp((lp * (click1 + click2) * 0.6f) + tone, -0.95f, 0.95f);
+            }
+            return BuildClip("SFX_Reload", data);
+        }
+
+        static AudioClip CreateMilestoneClip()
+        {
+            float[] notes = { 523.25f, 659.25f, 783.99f };
+            float noteLen = 0.14f;
+            int len = (int)((noteLen * 3f + 0.12f) * SampleRate);
+            float[] data = new float[len];
+            for (int n = 0; n < notes.Length; n++)
+            {
+                int start = (int)(n * 0.10f * SampleRate);
+                int dur = (int)(0.20f * SampleRate);
+                float phase = 0f;
+                for (int j = 0; j < dur && start + j < len; j++)
+                {
+                    float t = (float)j / dur;
+                    phase += 2f * Mathf.PI * notes[n] / SampleRate;
+                    float env = Mathf.Sin(Mathf.Min(1f, t * 8f) * Mathf.PI * 0.5f) * Mathf.Pow(1f - t, 1.5f);
+                    data[start + j] += Mathf.Sin(phase) * env * 0.35f;
+                }
+            }
+            return BuildClip("SFX_Milestone", data);
+        }
+
+        static AudioClip CreateNoiseBurst(string name, float duration, float gain)
+        {
+            int len = (int)(duration * SampleRate);
+            float[] data = new float[len];
+            var rng = new System.Random(19);
+            float lp = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / len;
+                lp = Mathf.Lerp(lp, (float)(rng.NextDouble() * 2.0 - 1.0), 0.35f);
+                data[i] = Mathf.Clamp(lp * (1f - t) * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data);
+        }
+
+        static AudioClip CreateAmbientBed()
+        {
+            int len = SampleRate * 4;
+            float[] data = new float[len];
+            var rng = new System.Random(314);
+            float brown = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                brown = Mathf.Clamp(brown * 0.992f + white * 0.04f, -0.4f, 0.4f);
+                float hum = Mathf.Sin(2f * Mathf.PI * 55f * t) * 0.08f
+                          + Mathf.Sin(2f * Mathf.PI * 82.4f * t) * 0.04f;
+                data[i] = Mathf.Clamp(brown * 0.45f + hum, -0.5f, 0.5f);
+            }
+            // Seamless crossfade at loop edge
+            int blend = SampleRate / 8;
+            for (int i = 0; i < blend; i++)
+            {
+                float w = (float)i / blend;
+                int tailIdx = len - blend + i;
+                data[i] = Mathf.Lerp(data[tailIdx], data[i], w);
+            }
+            var clip = AudioClip.Create("AMB_ArenaTone", len, 1, SampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+    }
+}
