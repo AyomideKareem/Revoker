@@ -772,6 +772,10 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 7662506702954658270, guid: 769491c7f95382f4cb137f55c55ffdb3, type: 3}
+      propertyPath: m_Controller
+      value: 
+      objectReference: {fileID: 9100000, guid: 8bd47fb6b263a404dbab7e3037639adc, type: 2}
     - target: {fileID: 8599048803301171434, guid: 769491c7f95382f4cb137f55c55ffdb3, type: 3}
       propertyPath: mirrorWeaponRig
       value: 0

@@ -5,16 +5,20 @@ using UnityEngine.Pool;
 namespace Revoker
 {
     /// <summary>
-    /// Pooled palette-colored particle bursts and hitscan tracer lines.
+    /// Pooled palette-colored particle bursts, simulated ballistic bullets, and brass shell casings.
     /// </summary>
     public class VfxPool : MonoBehaviour
     {
         public static VfxPool Instance { get; private set; }
 
         ObjectPool<ParticleSystem> _burstPool;
-        ObjectPool<LineRenderer> _tracerPool;
+        ObjectPool<BulletProjectile> _bulletPool;
+        ObjectPool<ShellCasing> _shellPool;
+
         Material _particleMat;
-        Material _tracerMat;
+        Material _bulletMat;
+        Material _trailMat;
+        Material _shellMat;
 
         public static VfxPool EnsureExists()
         {
@@ -27,28 +31,52 @@ namespace Revoker
         {
             if (Instance != null && Instance != this)
             {
-                Destroy(gameObject);
+                Destroy(this);
                 return;
             }
             Instance = this;
 
             var spriteShader = Shader.Find("Sprites/Default");
+            var litShader = Shader.Find("Universal Render Pipeline/Lit") ?? spriteShader;
+
             _particleMat = new Material(spriteShader);
-            _tracerMat = new Material(spriteShader);
+            _trailMat = new Material(spriteShader);
+
+            _bulletMat = new Material(litShader);
+            _bulletMat.SetColor("_BaseColor", Palette.PickupAmmo);
+            _bulletMat.EnableKeyword("_EMISSION");
+            _bulletMat.SetColor("_EmissionColor", new Color(2.6f, 1.8f, 0.55f, 1f));
+
+            _shellMat = new Material(litShader);
+            _shellMat.SetColor("_BaseColor", Palette.PickupAmmo);
+            _shellMat.SetFloat("_Metallic", 0.7f);
+            _shellMat.SetFloat("_Smoothness", 0.55f);
 
             _burstPool = new ObjectPool<ParticleSystem>(
                 CreateBurst,
                 ps => ps.gameObject.SetActive(true),
                 ps => { ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear); ps.gameObject.SetActive(false); },
                 ps => { if (ps != null) Destroy(ps.gameObject); },
-                false, 12, 40);
+                false, 16, 48);
 
-            _tracerPool = new ObjectPool<LineRenderer>(
-                CreateTracer,
-                lr => lr.gameObject.SetActive(true),
-                lr => lr.gameObject.SetActive(false),
-                lr => { if (lr != null) Destroy(lr.gameObject); },
-                false, 8, 24);
+            _bulletPool = new ObjectPool<BulletProjectile>(
+                CreateBullet,
+                b => b.gameObject.SetActive(true),
+                b => b.gameObject.SetActive(false),
+                b => { if (b != null) Destroy(b.gameObject); },
+                false, 20, 64);
+
+            _shellPool = new ObjectPool<ShellCasing>(
+                CreateShell,
+                s => s.gameObject.SetActive(true),
+                s => s.gameObject.SetActive(false),
+                s => { if (s != null) Destroy(s.gameObject); },
+                false, 16, 40);
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
         }
 
         ParticleSystem CreateBurst()
@@ -87,19 +115,22 @@ namespace Revoker
             return ps;
         }
 
-        LineRenderer CreateTracer()
+        BulletProjectile CreateBullet()
         {
-            var go = new GameObject("VfxTracer");
+            var go = new GameObject("SimulatedBullet");
             go.transform.SetParent(transform);
-            var lr = go.AddComponent<LineRenderer>();
-            lr.positionCount = 2;
-            lr.startWidth = 0.032f;
-            lr.endWidth = 0.012f;
-            lr.sharedMaterial = _tracerMat;
-            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            lr.receiveShadows = false;
-            lr.numCapVertices = 2;
-            return lr;
+            var bp = go.AddComponent<BulletProjectile>();
+            bp.Initialize(_bulletMat, _trailMat);
+            return bp;
+        }
+
+        ShellCasing CreateShell()
+        {
+            var go = new GameObject("ShellCasing");
+            go.transform.SetParent(transform);
+            var sc = go.AddComponent<ShellCasing>();
+            sc.Initialize(_shellMat);
+            return sc;
         }
 
         public void SpawnBurst(Vector3 position, Color color, int count = 10, float speedScale = 1f, float sizeScale = 1f)
@@ -124,34 +155,43 @@ namespace Revoker
             StartCoroutine(ReleaseBurstAfter(ps, 0.5f));
         }
 
-        public void SpawnTracer(Vector3 start, Vector3 end, Color color)
+        public void SpawnBullet(
+            Vector3 aimOrigin,
+            Vector3 muzzleOrigin,
+            Vector3 direction,
+            float speed,
+            float gravityScale,
+            float damage,
+            float critMultiplier,
+            bool isPlayerShot,
+            Mesh projectileMesh,
+            Color tracerColor)
         {
-            var lr = _tracerPool.Get();
-            lr.SetPosition(0, start);
-            lr.SetPosition(1, end);
-            lr.startColor = color;
-            lr.endColor = Palette.WithAlpha(color, 0.25f);
-            StartCoroutine(FadeTracer(lr, color));
+            var bp = _bulletPool.Get();
+            bp.Launch(aimOrigin, muzzleOrigin, direction, speed, gravityScale, damage, critMultiplier, isPlayerShot, projectileMesh, tracerColor, ReleaseBullet);
+        }
+
+        public void SpawnShell(Vector3 position, Vector3 rightDir, Vector3 upDir, Vector3 fwdDir, Mesh shellMesh)
+        {
+            if (shellMesh == null) return;
+            var sc = _shellPool.Get();
+            sc.Eject(position, rightDir, upDir, fwdDir, shellMesh, ReleaseShell);
+        }
+
+        void ReleaseBullet(BulletProjectile bp)
+        {
+            if (bp != null) _bulletPool.Release(bp);
+        }
+
+        void ReleaseShell(ShellCasing sc)
+        {
+            if (sc != null) _shellPool.Release(sc);
         }
 
         IEnumerator ReleaseBurstAfter(ParticleSystem ps, float delay)
         {
             yield return new WaitForSeconds(delay);
             if (ps != null) _burstPool.Release(ps);
-        }
-
-        IEnumerator FadeTracer(LineRenderer lr, Color color)
-        {
-            const float dur = 0.07f;
-            for (float t = 0f; t < 1f; t += Time.deltaTime / dur)
-            {
-                if (lr == null) yield break;
-                float a = 1f - t;
-                lr.startColor = Palette.WithAlpha(color, a);
-                lr.endColor = Palette.WithAlpha(color, a * 0.2f);
-                yield return null;
-            }
-            if (lr != null) _tracerPool.Release(lr);
         }
     }
 }

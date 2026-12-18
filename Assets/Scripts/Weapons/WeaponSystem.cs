@@ -10,7 +10,7 @@ namespace Revoker
 {
     /// <summary>
     /// Modular multi-weapon FPS controller supporting loadout switching, ADS,
-    /// full-auto/semi-auto fire modes, shotgun pellets, recoil, and reload animations.
+    /// full-auto/semi-auto fire modes, simulated ballistic bullets, reworked muzzle flash, and shell ejection.
     /// </summary>
     public class WeaponSystem : MonoBehaviour
     {
@@ -21,7 +21,7 @@ namespace Revoker
 
         [Header("Loadout")]
         public List<WeaponDefinition> loadout = new List<WeaponDefinition>();
-        public int startingSlotIndex = 2; // Rifle by default
+        public int startingSlotIndex = 2; // MK-4 Carbine
 
         [Header("Viewmodel Feel")]
         public float baseFov = 70f;
@@ -34,7 +34,9 @@ namespace Revoker
             public Animator armsAnimator;
             public Animator gunAnimator;
             public Transform muzzlePoint;
+            public Transform ejectPoint;
             public Transform muzzleFlash;
+            public Light muzzleLight;
             public int currentAmmo;
             public int reserveAmmo;
         }
@@ -74,7 +76,6 @@ namespace Revoker
         {
             if (player == null) player = GetComponentInParent<FPSController>();
 
-            // Remove any leftover static viewmodel child if present
             for (int i = transform.childCount - 1; i >= 0; i--)
                 Destroy(transform.GetChild(i).gameObject);
 
@@ -105,6 +106,8 @@ namespace Revoker
             UpdateCameraFov();
             UpdateViewModel();
         }
+
+        public void NotifyHit(bool critical) => HitConfirmed?.Invoke(critical);
 
         RuntimeWeapon BuildRuntimeRig(WeaponDefinition def)
         {
@@ -176,26 +179,29 @@ namespace Revoker
             muzzle.transform.localPosition = def.muzzleLocalOffset;
             muzzle.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
 
+            var eject = new GameObject("EjectPoint");
+            eject.transform.SetParent(muzzleParent, false);
+            eject.transform.localPosition = new Vector3(def.muzzleLocalOffset.x * 0.25f, def.muzzleLocalOffset.y + 0.02f, 0.03f);
+
+            // Multi-plane CoD-style muzzle flash + dynamic light
             var flashRoot = new GameObject("MuzzleFlash");
             flashRoot.transform.SetParent(muzzle.transform, false);
             if (muzzleFlashMaterial != null)
             {
-                float s = def.muzzleFlashScale;
-                for (int i = 0; i < 2; i++)
-                {
-                    var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                    quad.name = $"FlashQuad_{i}";
-                    quad.transform.SetParent(flashRoot.transform, false);
-                    quad.transform.localPosition = new Vector3(0f, 0f, 0.08f);
-                    quad.transform.localRotation = Quaternion.Euler(0f, 0f, i * 90f);
-                    quad.transform.localScale = new Vector3(s, s, s);
-                    Destroy(quad.GetComponent<Collider>());
-                    var qr = quad.GetComponent<Renderer>();
-                    qr.sharedMaterial = muzzleFlashMaterial;
-                    qr.shadowCastingMode = ShadowCastingMode.Off;
-                }
+                float s = def.muzzleFlashScale * 1.1f;
+                // Front star quad
+                CreateFlashQuad(flashRoot.transform, "FlashStar", new Vector3(0f, 0f, 0.04f), Vector3.zero, new Vector3(s, s, s), muzzleFlashMaterial);
+                // Crossed side-jet compensator planes
+                CreateFlashQuad(flashRoot.transform, "FlashJetH", new Vector3(0f, 0f, 0.11f), new Vector3(0f, 90f, 0f), new Vector3(s * 1.35f, s * 0.6f, s), muzzleFlashMaterial);
+                CreateFlashQuad(flashRoot.transform, "FlashJetV", new Vector3(0f, 0f, 0.11f), new Vector3(90f, 0f, 90f), new Vector3(s * 1.35f, s * 0.6f, s), muzzleFlashMaterial);
             }
+            var mLight = flashRoot.AddComponent<Light>();
+            mLight.type = LightType.Point;
+            mLight.color = new Color(1f, 0.68f, 0.26f);
+            mLight.range = 5.5f;
+            mLight.intensity = 3.8f;
             flashRoot.SetActive(false);
+
             rigRoot.SetActive(false);
 
             return new RuntimeWeapon
@@ -205,10 +211,26 @@ namespace Revoker
                 armsAnimator = armsAnim,
                 gunAnimator = gunAnim,
                 muzzlePoint = muzzle.transform,
+                ejectPoint = eject.transform,
                 muzzleFlash = flashRoot.transform,
+                muzzleLight = mLight,
                 currentAmmo = def.magazineSize,
                 reserveAmmo = def.startingReserve
             };
+        }
+
+        static void CreateFlashQuad(Transform parent, string name, Vector3 pos, Vector3 rotEuler, Vector3 scale, Material mat)
+        {
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.name = name;
+            quad.transform.SetParent(parent, false);
+            quad.transform.localPosition = pos;
+            quad.transform.localRotation = Quaternion.Euler(rotEuler);
+            quad.transform.localScale = scale;
+            Destroy(quad.GetComponent<Collider>());
+            var qr = quad.GetComponent<Renderer>();
+            qr.sharedMaterial = mat;
+            qr.shadowCastingMode = ShadowCastingMode.Off;
         }
 
         void HandleSwitchInput()
@@ -334,6 +356,7 @@ namespace Revoker
                 float adsFactor = _isAiming ? 0.65f : 1f;
                 float yawKick = UnityEngine.Random.Range(-def.cameraRecoilYaw, def.cameraRecoilYaw) * adsFactor;
                 player.AddRecoilKick(yawKick, def.cameraRecoilPitch * adsFactor);
+                player.bodyController?.TriggerFire();
             }
 
             TriggerMuzzleFlash();
@@ -342,54 +365,33 @@ namespace Revoker
 
             Camera cam = Camera.main;
             Vector3 origin = cam != null ? cam.transform.position : transform.position;
+            SquadCoordinator.Instance?.NotifyGunshot(origin, 48f);
             Vector3 forward = cam != null ? cam.transform.forward : transform.forward;
-            Vector3 tracerStart = _active.muzzlePoint != null ? _active.muzzlePoint.position : origin + forward * 0.5f;
+            Vector3 muzzleOrigin = (_firstPersonVisible && _active.muzzlePoint != null)
+                ? _active.muzzlePoint.position
+                : (player?.bodyController?.GetWorldMuzzlePosition() ?? (origin + forward * 0.6f));
+
+            // Muzzle smoke + shell ejection
+            VfxPool.Instance?.SpawnBurst(muzzleOrigin, Palette.WithAlpha(Palette.TextMuted, 0.45f), 3, 0.35f, 0.65f);
+            if (_firstPersonVisible && _active.ejectPoint != null && def.shellMesh != null && cam != null)
+                VfxPool.Instance?.SpawnShell(_active.ejectPoint.position, cam.transform.right, cam.transform.up, cam.transform.forward, def.shellMesh);
 
             float spreadDeg = (_isAiming ? def.adsSpreadDegrees : def.hipSpreadDegrees) + _spreadKick * 1.1f;
-            bool anyHit = false;
-            bool anyCrit = false;
 
             for (int p = 0; p < Mathf.Max(1, def.pelletsPerShot); p++)
             {
                 Vector3 dir = ApplySpread(forward, spreadDeg);
-                Vector3 tracerEnd = origin + dir * def.range;
-
-                if (Physics.Raycast(origin, dir, out RaycastHit hit, def.range, ~0, QueryTriggerInteraction.Ignore))
-                {
-                    if (hit.collider.GetComponentInParent<FPSController>() == null)
-                    {
-                        tracerEnd = hit.point;
-                        var weakpoint = hit.collider.GetComponent<EnemyWeakpoint>();
-                        var damageable = hit.collider.GetComponentInParent<IDamageable>();
-
-                        if (damageable != null)
-                        {
-                            bool crit = weakpoint != null;
-                            anyHit = true;
-                            if (crit) anyCrit = true;
-                            float dmg = crit ? def.damage * def.critMultiplier : def.damage;
-                            damageable.TakeDamage(dmg, hit.point, hit.normal, crit);
-                            VfxPool.Instance?.SpawnBurst(
-                                hit.point + hit.normal * 0.04f,
-                                crit ? Palette.HitConfirm : Palette.EnemyCore,
-                                crit ? 12 : 7,
-                                crit ? 1.2f : 0.85f,
-                                crit ? 1.05f : 0.85f);
-                        }
-                        else
-                        {
-                            VfxPool.Instance?.SpawnBurst(hit.point + hit.normal * 0.04f, Palette.WeaponAccent, 4, 0.65f, 0.65f);
-                        }
-                    }
-                }
-
-                VfxPool.Instance?.SpawnTracer(tracerStart, tracerEnd, Palette.WeaponAccent);
-            }
-
-            if (anyHit)
-            {
-                GameAudio.Instance?.PlayHit(anyCrit);
-                HitConfirmed?.Invoke(anyCrit);
+                VfxPool.Instance?.SpawnBullet(
+                    origin,
+                    muzzleOrigin,
+                    dir,
+                    def.muzzleVelocity,
+                    def.bulletGravityScale,
+                    def.damage,
+                    def.critMultiplier,
+                    true,
+                    def.projectileMesh,
+                    Palette.PickupAmmo);
             }
 
             if (_active.currentAmmo == 0 && _active.reserveAmmo > 0)
@@ -447,19 +449,21 @@ namespace Revoker
 
         void TriggerMuzzleFlash()
         {
-            if (_active?.muzzleFlash == null) return;
+            if (_active?.muzzleFlash == null || !_firstPersonVisible) return;
             _active.muzzleFlash.gameObject.SetActive(true);
             _active.muzzleFlash.localRotation = Quaternion.Euler(0f, 0f, UnityEngine.Random.Range(0f, 360f));
-            _active.muzzleFlash.localScale = Vector3.one * UnityEngine.Random.Range(0.85f, 1.25f);
-            _flashTimer = 0.045f;
+            _active.muzzleFlash.localScale = Vector3.one * UnityEngine.Random.Range(0.95f, 1.35f);
+            if (_active.muzzleLight != null) _active.muzzleLight.intensity = UnityEngine.Random.Range(3.6f, 4.8f);
+            _flashTimer = 0.065f;
         }
 
         void UpdateCameraFov()
         {
             var cam = Camera.main;
             if (cam == null || _active == null) return;
-            float targetFov = _isAiming ? _active.def.adsFov : baseFov;
-            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, Time.deltaTime * _active.def.adsSpeed);
+            float baseTarget = _isAiming ? _active.def.adsFov : baseFov;
+            float stuntBonus = player != null ? player.FovBonus * (_isAiming ? 0.25f : 1f) : 0f;
+            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, baseTarget + stuntBonus, Time.deltaTime * _active.def.adsSpeed);
         }
 
         void UpdateViewModel()

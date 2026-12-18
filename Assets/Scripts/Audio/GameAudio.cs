@@ -43,6 +43,7 @@ namespace Revoker
         AudioSource _sfxSource;
         AudioSource _ambientSource;
 
+        public AudioClip ShootClip => _shootClip;
         AudioClip _shootClip;
         AudioClip _hitClip;
         AudioClip _critClip;
@@ -53,6 +54,11 @@ namespace Revoker
         AudioClip _milestoneClip;
         AudioClip _uiClickClip;
         AudioClip _ambientClip;
+        AudioClip _slideClip;
+        AudioClip _exoJumpClip;
+        AudioClip _wallStepClip;
+        AudioClip _launchPadClip;
+        AudioClip _vaultClip;
 
         const int SampleRate = 44100;
 
@@ -104,6 +110,11 @@ namespace Revoker
         public void PlayPickup() => PlaySfx(_pickupClip, 0.55f, Random.Range(0.92f, 1.08f));
         public void PlayMilestone() => PlaySfx(_milestoneClip, 0.7f, 1f);
         public void PlayUiClick() => PlaySfx(_uiClickClip, 0.4f, 1f);
+        public void PlaySlide() => PlaySfx(_slideClip, 0.52f, Random.Range(0.95f, 1.06f));
+        public void PlayExoJump() => PlaySfx(_exoJumpClip, 0.55f, Random.Range(0.96f, 1.08f));
+        public void PlayWallRunStep() => PlaySfx(_wallStepClip, 0.34f, Random.Range(0.92f, 1.12f));
+        public void PlayLaunchPad() => PlaySfx(_launchPadClip, 0.72f, Random.Range(0.98f, 1.04f));
+        public void PlayVault() => PlaySfx(_vaultClip, 0.45f, Random.Range(0.95f, 1.05f));
 
         void PlaySfx(AudioClip clip, float baseVol, float pitch)
         {
@@ -124,6 +135,11 @@ namespace Revoker
             _milestoneClip = CreateMilestoneClip();
             _uiClickClip = CreateNoiseBurst("SFX_UiClick", 0.025f, 0.45f);
             _ambientClip = CreateAmbientBed();
+            _slideClip = CreateNoiseBurst("SFX_Slide", 0.35f, 0.55f);
+            _exoJumpClip = CreateToneEnvelope("SFX_ExoJump", 0.18f, 220f, 540f, 0.65f, true);
+            _wallStepClip = CreateToneEnvelope("SFX_WallStep", 0.07f, 190f, 95f, 0.5f, true);
+            _launchPadClip = CreateToneEnvelope("SFX_LaunchPad", 0.32f, 160f, 980f, 0.75f, true);
+            _vaultClip = CreateNoiseBurst("SFX_Vault", 0.12f, 0.5f);
         }
 
         static void ApplyEdgeFade(float[] samples)

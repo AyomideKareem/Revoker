@@ -45,6 +45,13 @@ namespace Revoker
         RectTransform[] _crosshairTicks;
         Image _hitmarker;
 
+        // Tactical Threat Compass & Stunt Telemetry
+        RectTransform _compassBar;
+        TextMeshProUGUI _compassBearingText;
+        readonly System.Collections.Generic.List<Image> _compassPips = new System.Collections.Generic.List<Image>();
+        GameObject _stuntPill;
+        TextMeshProUGUI _stuntPillText;
+
         float _targetHealthFill = 1f;
         Coroutine _healthTween;
         Coroutine _toastRoutine;
@@ -72,6 +79,11 @@ namespace Revoker
             Instance = this;
             EnsureEventSystem();
             BuildCanvas();
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
         }
 
         void Start()
@@ -128,6 +140,81 @@ namespace Revoker
             if (_reloadBarObj != null && _reloadBarObj.activeSelf && GameLoop.Instance?.Weapon != null)
             {
                 _reloadFill.fillAmount = GameLoop.Instance.Weapon.ReloadProgress;
+            }
+
+            UpdateCompassAndStuntHud();
+        }
+
+        void UpdateCompassAndStuntHud()
+        {
+            var loop = GameLoop.Instance;
+            if (loop == null || loop.isTitleScene || loop.State != RunState.Running || loop.Player == null) return;
+            var player = loop.Player;
+
+            if (_compassBearingText != null)
+            {
+                float yaw = Mathf.Repeat(player.Yaw, 360f);
+                string card = yaw < 22.5f || yaw >= 337.5f ? "N"
+                    : yaw < 67.5f ? "NE" : yaw < 112.5f ? "E" : yaw < 157.5f ? "SE"
+                    : yaw < 202.5f ? "S" : yaw < 247.5f ? "SW" : yaw < 292.5f ? "W" : "NW";
+                _compassBearingText.text = $"{card}  {Mathf.RoundToInt(yaw):000}";
+            }
+
+            if (_compassBar != null)
+            {
+                var enemies = FindObjectsByType<EnemyTarget>();
+                int pipIdx = 0;
+                float halfW = _compassBar.rect.width * 0.5f - 10f;
+                Vector3 fwd = player.transform.forward;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+                fwd.Normalize();
+
+                for (int i = 0; i < enemies.Length; i++)
+                {
+                    var e = enemies[i];
+                    if (e == null || !e.IsAlive) continue;
+                    while (pipIdx >= _compassPips.Count)
+                    {
+                        var pip = CreatePanel(_compassBar, $"Pip_{_compassPips.Count}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-5f, -5f), new Vector2(5f, 5f), Palette.EnemyCore);
+                        pip.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                        pip.raycastTarget = false;
+                        _compassPips.Add(pip);
+                    }
+
+                    Vector3 toE = e.transform.position - player.transform.position;
+                    float dy = toE.y;
+                    toE.y = 0f;
+                    float dist = toE.magnitude;
+                    float angle = dist > 0.1f ? Vector3.SignedAngle(fwd, toE / dist, Vector3.up) : 0f;
+                    float normX = Mathf.Clamp(angle / 95f, -1f, 1f);
+                    float yOff = Mathf.Abs(dy) > 2.5f ? (dy > 0f ? 6f : -6f) : 0f;
+
+                    var img = _compassPips[pipIdx];
+                    img.gameObject.SetActive(true);
+                    img.rectTransform.anchoredPosition = new Vector2(normX * halfW, yOff);
+                    float scale = Mathf.Lerp(1.25f, 0.7f, Mathf.Clamp01(dist / 75f));
+                    img.rectTransform.localScale = Vector3.one * scale;
+                    img.color = e.role == EnemyRole.Marksman ? Palette.PickupAmmo : Palette.EnemyCore;
+                    pipIdx++;
+                }
+
+                for (int i = pipIdx; i < _compassPips.Count; i++)
+                    _compassPips[i].gameObject.SetActive(false);
+            }
+
+            if (_stuntPill != null && _stuntPillText != null)
+            {
+                string stunt = player.ActiveStuntLabel;
+                float spd = player.CurrentHorizontalSpeed;
+                bool show = !string.IsNullOrEmpty(stunt) || spd > 8.8f;
+                _stuntPill.SetActive(show);
+                if (show)
+                {
+                    _stuntPillText.text = string.IsNullOrEmpty(stunt)
+                        ? $"{spd:0.0} M/S"
+                        : $"{stunt}   |   {spd:0.0} M/S";
+                }
             }
         }
 
@@ -264,6 +351,23 @@ namespace Revoker
             _toastText = CreateStyledText(_hudRoot.transform, "ToastText", "", 26, TextAlignmentOptions.Center, Palette.HitConfirm);
             SetRect(_toastText.rectTransform, new Vector2(0.5f, 0.62f), new Vector2(0.5f, 0.62f), new Vector2(-260f, -24f), new Vector2(260f, 24f));
             _toastText.alpha = 0f;
+
+            // Top-center Tactical Threat Compass
+            var compassPanel = CreatePanel(_hudRoot.transform, "ThreatCompass", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-230f, -64f), new Vector2(230f, -24f), Palette.WithAlpha(Palette.Shadow, 0.78f));
+            compassPanel.raycastTarget = false;
+            CreatePanel(compassPanel.transform, "CompassLine", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 2f), Palette.WeaponAccent).raycastTarget = false;
+            _compassBar = compassPanel.rectTransform;
+            _compassBearingText = CreateStyledText(compassPanel.transform, "Bearing", "N  000", 13, TextAlignmentOptions.Top, Palette.TextMuted);
+            SetRect(_compassBearingText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, -22f), new Vector2(0f, -2f));
+
+            // Bottom-center Stunt Telemetry & Speedometer Pill
+            var stuntBg = CreatePanel(_hudRoot.transform, "StuntPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 44f), new Vector2(160f, 82f), Palette.WithAlpha(Palette.Shadow, 0.80f));
+            stuntBg.raycastTarget = false;
+            CreatePanel(stuntBg.transform, "StuntAccent", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 3f), Palette.WeaponAccent).raycastTarget = false;
+            _stuntPill = stuntBg.gameObject;
+            _stuntPillText = CreateStyledText(stuntBg.transform, "StuntText", "WALLRUN  |  14.0 M/S", 17, TextAlignmentOptions.Center, Palette.WeaponAccent);
+            SetRect(_stuntPillText.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _stuntPill.SetActive(false);
         }
 
         void BuildTitleScreen(Transform parent)
@@ -297,7 +401,7 @@ namespace Revoker
                 Application.Quit();
             });
 
-            _titlePromptText = CreateStyledText(_titleRoot.transform, "Prompt", "WASD MOVE  |  LMB FIRE  |  RMB ADS  |  1-4 WEAPONS  |  V 1P/3P VIEW  |  ESC PAUSE", 18, TextAlignmentOptions.Center, Palette.TextLight);
+            _titlePromptText = CreateStyledText(_titleRoot.transform, "Prompt", "WASD MOVE  |  SHIFT SPRINT  |  C/CTRL SLIDE  |  SPACE DOUBLE JUMP & WALLRUN  |  1-4 WEAPONS  |  V VIEW", 16, TextAlignmentOptions.Center, Palette.TextLight);
             SetRect(_titlePromptText.rectTransform, new Vector2(0.1f, 0.08f), new Vector2(0.9f, 0.16f), Vector2.zero, Vector2.zero);
         }
 
@@ -471,6 +575,7 @@ namespace Revoker
 
         public void ShowBannerToast(string message, Color color)
         {
+            if (this == null || !isActiveAndEnabled) return;
             if (_toastRoutine != null) StopCoroutine(_toastRoutine);
             _toastRoutine = StartCoroutine(ToastCoroutine(message, color));
         }

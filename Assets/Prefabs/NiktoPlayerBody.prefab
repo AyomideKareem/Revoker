@@ -47,6 +47,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Revoker.PlayerBodyController
   player: {fileID: 0}
   weaponSystem: {fileID: 0}
+  bodyAnimator: {fileID: 7662506702954658270}
   mirrorWeaponRig: 1
 --- !u!1001 &4268326775071294543
 PrefabInstance:
@@ -62,7 +63,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.08
+      value: -0.08
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
       propertyPath: m_LocalPosition.z
@@ -100,6 +101,18 @@ PrefabInstance:
       propertyPath: m_Name
       value: NiktoModel
       objectReference: {fileID: 0}
+    - target: {fileID: 5866666021909216657, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
+      propertyPath: m_Controller
+      value: 
+      objectReference: {fileID: 9100000, guid: 8bd47fb6b263a404dbab7e3037639adc, type: 2}
+    - target: {fileID: 5866666021909216657, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
+      propertyPath: m_CullingMode
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5866666021909216657, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
+      propertyPath: m_ApplyRootMotion
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 7202326542725695517, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
       propertyPath: m_UpdateWhenOffscreen
       value: 1
@@ -112,5 +125,10 @@ PrefabInstance:
 --- !u!4 &4374857721281029028 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
+  m_PrefabInstance: {fileID: 4268326775071294543}
+  m_PrefabAsset: {fileID: 0}
+--- !u!95 &7662506702954658270 stripped
+Animator:
+  m_CorrespondingSourceObject: {fileID: 5866666021909216657, guid: 20c2479499c60f848ad1db023d38357d, type: 3}
   m_PrefabInstance: {fileID: 4268326775071294543}
   m_PrefabAsset: {fileID: 0}

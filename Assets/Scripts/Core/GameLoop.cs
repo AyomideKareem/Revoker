@@ -44,12 +44,18 @@ namespace Revoker
             Instance = this;
             GameAudio.EnsureExists();
             VfxPool.EnsureExists();
+            SquadCoordinator.EnsureExists();
             Player = FindAnyObjectByType<FPSController>();
             Weapon = FindAnyObjectByType<WeaponSystem>();
             foreach (var enemy in FindObjectsByType<EnemyTarget>())
                 RegisterEnemy(enemy);
             Time.timeScale = 1f;
             GameAudio.Ducked = false;
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
         }
 
         void Start()
@@ -90,7 +96,8 @@ namespace Revoker
             _enemies.Remove(enemy);
             Score += points;
             ProgressChanged?.Invoke(EnemiesRemaining, EnemiesTotal, Score);
-            GameShell.Instance?.ShowBannerToast($"+{points} TARGET DOWN", Palette.HitConfirm);
+            if (GameShell.Instance != null)
+                GameShell.Instance.ShowBannerToast($"+{points} TARGET DOWN", Palette.HitConfirm);
 
             if (State == RunState.Running && _enemies.Count == 0)
                 Win();

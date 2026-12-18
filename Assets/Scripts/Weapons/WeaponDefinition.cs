@@ -36,8 +36,12 @@ namespace Revoker
         public int pelletsPerShot = 1;
         public float fireInterval = 0.14f;
         public float range = 120f;
+        public float muzzleVelocity = 115f;
+        public float bulletGravityScale = 0.35f;
         public float hipSpreadDegrees = 0.9f;
         public float adsSpreadDegrees = 0.15f;
+        public Mesh projectileMesh;
+        public Mesh shellMesh;
 
         [Header("Ammo & Reload")]
         public int magazineSize = 24;

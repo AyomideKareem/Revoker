@@ -29,8 +29,12 @@ MonoBehaviour:
   pelletsPerShot: 1
   fireInterval: 0.14
   range: 120
+  muzzleVelocity: 115
+  bulletGravityScale: 0.32
   hipSpreadDegrees: 0.85
   adsSpreadDegrees: 0.12
+  projectileMesh: {fileID: -6199536081943327842, guid: fc1e173f89665984fa20fef18b3d49c5, type: 3}
+  shellMesh: {fileID: -3277667842099163362, guid: fc1e173f89665984fa20fef18b3d49c5, type: 3}
   magazineSize: 24
   startingReserve: 120
   pickupAmmoAmount: 24
