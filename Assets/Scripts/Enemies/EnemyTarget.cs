@@ -104,6 +104,12 @@ namespace Revoker
         float _smoothMoveX;
         float _smoothMoveZ;
         TacticalState _state = TacticalState.Patrol;
+        bool _hasTakenDamage;
+        bool _lastHitCrit;
+        bool _lastHitMelee;
+        bool _lastHitStealth;
+        bool _nextHitIsMelee;
+        bool _nextHitIsStealth;
 
         Transform _handAttachR;
         Transform _handAttachL;
@@ -677,9 +683,23 @@ namespace Revoker
             return (Quaternion.LookRotation(dir) * new Vector3(off.x, off.y, 1f)).normalized;
         }
 
+        public void MarkNextHitAsMelee(bool isStealth)
+        {
+            _nextHitIsMelee = true;
+            _nextHitIsStealth = isStealth;
+        }
+
         public void TakeDamage(float amount, Vector3 hitPoint, Vector3 hitNormal, bool isCritical)
         {
             if (!IsAlive) return;
+
+            bool firstHit = !_hasTakenDamage;
+            _hasTakenDamage = true;
+            _lastHitCrit = isCritical;
+            _lastHitMelee = _nextHitIsMelee;
+            _lastHitStealth = _nextHitIsStealth;
+            _nextHitIsMelee = false;
+            _nextHitIsStealth = false;
 
             CurrentHealth -= amount;
             animator?.SetTrigger("Hit");
@@ -688,7 +708,7 @@ namespace Revoker
 
             if (CurrentHealth <= 0f)
             {
-                Die();
+                Die(firstHit);
                 return;
             }
 
@@ -731,7 +751,7 @@ namespace Revoker
             }
         }
 
-        void Die()
+        void Die(bool wasOneShot)
         {
             IsAlive = false;
             StopAllCoroutines();
@@ -755,7 +775,22 @@ namespace Revoker
             GameAudio.Instance?.PlayEnemyDestroy();
             VfxPool.Instance?.SpawnBurst(transform.position + Vector3.up * 1.15f, Palette.EnemyCore, 14, 1.1f, 1.1f);
             SquadCoordinator.Instance?.Unregister(this);
-            GameLoop.Instance?.NotifyEnemyDefeated(this, scoreValue);
+
+            var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
+            float dist = player != null ? Vector3.Distance(player.transform.position, transform.position) : 0f;
+            float playerHp = player != null ? player.CurrentHealth : 100f;
+            var ctx = new KillContext
+            {
+                isHeadshot = _lastHitCrit && !_lastHitMelee,
+                isMelee = _lastHitMelee,
+                isStealthBackstab = _lastHitStealth,
+                isOneShot = wasOneShot,
+                distance = dist,
+                whileSliding = player != null && player.IsRecentlySliding,
+                playerHealth = playerHp,
+                targetRole = role
+            };
+            GameLoop.Instance?.NotifyEnemyDefeated(this, scoreValue, ctx);
 
             if (animator != null)
             {

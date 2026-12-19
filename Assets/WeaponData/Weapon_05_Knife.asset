@@ -18,9 +18,9 @@ MonoBehaviour:
   gunPrefab: {fileID: 6080156111949227212, guid: 62126e8a173f0b843b2e77cfcc89498f, type: 3}
   additionalMeshesPrefab: {fileID: 0}
   magazineChildName: 
-  armsController: {fileID: 0}
+  armsController: {fileID: 9100000, guid: 0d089082ce47bb04d87f7c8b8fa00be0, type: 2}
   gunController: {fileID: 0}
-  armsLocalOffset: {x: 0.08, y: 0, z: -0.03}
+  armsLocalOffset: {x: 0.06, y: -0.02, z: -0.04}
   muzzleLocalOffset: {x: -0.63, y: 0.14, z: 0}
   muzzleFlashScale: 0.24
   fireMode: 1

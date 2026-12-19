@@ -46,6 +46,7 @@ namespace Revoker
             GameAudio.EnsureExists();
             VfxPool.EnsureExists();
             SquadCoordinator.EnsureExists();
+            MedalSystem.EnsureExists();
             Player = FindAnyObjectByType<FPSController>();
             Weapon = FindAnyObjectByType<WeaponSystem>();
             foreach (var enemy in FindObjectsByType<EnemyTarget>())
@@ -92,7 +93,14 @@ namespace Revoker
             }
         }
 
-        public void NotifyEnemyDefeated(EnemyTarget enemy, int points)
+        public void AddBonusScore(int bonus)
+        {
+            if (bonus <= 0) return;
+            Score += bonus;
+            ProgressChanged?.Invoke(EnemiesRemaining, EnemiesTotal, Score);
+        }
+
+        public void NotifyEnemyDefeated(EnemyTarget enemy, int points, KillContext? ctx = null)
         {
             _enemies.Remove(enemy);
             EnemiesDefeated++;
@@ -104,6 +112,9 @@ namespace Revoker
                 GameShell.Instance.PushKillFeed(targetLabel, points);
                 GameShell.Instance.ShowBannerToast($"+{points}  HOSTILE ELIMINATED", Palette.MilBrass);
             }
+
+            if (ctx.HasValue && MedalSystem.Instance != null)
+                MedalSystem.Instance.EvaluateKill(ctx.Value);
 
             if (State == RunState.Running && _enemies.Count == 0)
                 Win();

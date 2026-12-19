@@ -5,31 +5,25 @@ using UnityEngine.InputSystem;
 namespace Revoker
 {
     /// <summary>
-    /// High-mobility tactical FPS controller with wallrunning, wall-jumping, exo double-jump,
-    /// momentum sliding, automatic ledge vaulting, jump-pad integration, and dynamic camera roll/FOV.
+    /// Grounded Call of Duty style first-person controller with Tactical Sprint,
+    /// Momentum Slide, Crouch, Jump (with Coyote Time & Jump Buffer), Ledge Vault, and 1P/3P toggle.
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public class FPSController : MonoBehaviour
     {
         [Header("Core Movement")]
-        public float walkSpeed = 7.8f;
-        public float sprintSpeed = 11.4f;
-        public float crouchSpeed = 4.5f;
-        public float jumpHeight = 1.75f;
+        public float walkSpeed = 7.4f;
+        public float sprintSpeed = 10.6f;
+        public float crouchSpeed = 4.4f;
+        public float jumpHeight = 1.6f;
         public float gravity = -24f;
         public float groundAccel = 22f;
-        public float airAccel = 9f;
+        public float airAccel = 8f;
 
-        [Header("Stunt Movement")]
-        public float wallRunSpeed = 14.2f;
-        public float wallRunGravity = -2.4f;
-        public float wallRunMaxDuration = 2.1f;
-        public float wallJumpUpSpeed = 10.2f;
-        public float wallJumpAwaySpeed = 10.5f;
-        public float wallRunCameraTilt = 14f;
-        public float slideStartSpeed = 15.8f;
-        public float slideDuration = 0.85f;
-        public float slideMinEntrySpeed = 6.2f;
+        [Header("Tactical Slide")]
+        public float slideStartSpeed = 14.8f;
+        public float slideDuration = 0.80f;
+        public float slideMinEntrySpeed = 6.0f;
 
         [Header("Look")]
         public Transform cameraPivot;
@@ -39,7 +33,7 @@ namespace Revoker
 
         [Header("Head Bob")]
         public float bobFrequency = 9.5f;
-        public float bobAmplitude = 0.032f;
+        public float bobAmplitude = 0.030f;
 
         [Header("Health")]
         public float maxHealth = 100f;
@@ -65,10 +59,10 @@ namespace Revoker
         public Vector3 CurrentVelocity => _horizontalVel + Vector3.up * _verticalVel;
         public float CurrentHorizontalSpeed => _horizontalVel.magnitude;
         public float FovBonus => _fovBonus;
-        public bool IsWallRunning => _isWallRunning;
         public bool IsSliding => _isSliding;
+        public bool IsRecentlySliding => _isSliding || (Time.time - _lastSlideEndTime) < 0.85f;
         public bool IsCrouching => _isCrouching;
-        public string ActiveStuntLabel => _stuntBadgeTimer > 0f ? _stuntLabel : (_isWallRunning ? "WALLRUN" : (_isSliding ? "SLIDE" : ""));
+        public string ActiveStuntLabel => _stuntBadgeTimer > 0f ? _stuntLabel : (_isSliding ? "SLIDE" : "");
 
         public event Action<float, float> HealthChanged;
         public event Action Damaged;
@@ -90,21 +84,12 @@ namespace Revoker
         // Coyote & jump buffer
         float _coyoteTimer;
         float _jumpBufferTimer;
-        int _airJumpsRemaining = 1;
-
-        // Wallrun state
-        bool _isWallRunning;
-        bool _wallRight;
-        Vector3 _wallNormal;
-        Vector3 _lastWallNormal;
-        float _wallRunTimer;
-        float _wallRunCooldown;
-        float _wallStepTimer;
 
         // Slide / Crouch state
         bool _isSliding;
         bool _isCrouching;
         float _slideTimer;
+        float _lastSlideEndTime = -99f;
         Vector3 _slideDir;
         float _standingHeight = 1.8f;
 
@@ -114,10 +99,9 @@ namespace Revoker
         Vector3 _vaultStart;
         Vector3 _vaultTarget;
 
-        // Stunt badge & launch
+        // Movement badge
         string _stuntLabel = "";
         float _stuntBadgeTimer;
-        float _launchFovTimer;
 
         // Optional verification drive hooks
         Vector2 _scriptMove;
@@ -265,19 +249,6 @@ namespace Revoker
             _scriptSlide = slide;
         }
 
-        public void LaunchFromPad(Vector3 worldVelocity)
-        {
-            _isWallRunning = false;
-            _isSliding = false;
-            _isVaulting = false;
-            _horizontalVel = new Vector3(worldVelocity.x, 0f, worldVelocity.z);
-            _verticalVel = worldVelocity.y;
-            _airJumpsRemaining = 1;
-            _wallRunCooldown = 0.15f;
-            _launchFovTimer = 0.85f;
-            SetStuntBadge("LAUNCH PAD", 0.9f);
-        }
-
         void SetStuntBadge(string label, float duration)
         {
             _stuntLabel = label;
@@ -288,8 +259,6 @@ namespace Revoker
         {
             float dt = Time.deltaTime;
             if (_stuntBadgeTimer > 0f) _stuntBadgeTimer -= dt;
-            if (_wallRunCooldown > 0f) _wallRunCooldown -= dt;
-            if (_launchFovTimer > 0f) _launchFovTimer -= dt;
 
             if (_isVaulting)
             {
@@ -326,7 +295,7 @@ namespace Revoker
 
             if (input.sqrMagnitude > 1f) input.Normalize();
 
-            if (jumpPressed) _jumpBufferTimer = 0.12f;
+            if (jumpPressed) _jumpBufferTimer = 0.10f;
             else if (_jumpBufferTimer > 0f) _jumpBufferTimer -= dt;
 
             bool grounded = _body.isGrounded;
@@ -334,10 +303,7 @@ namespace Revoker
             {
                 if (!_wasGrounded && _verticalVel < -4f)
                     _landingDip = Mathf.Clamp(-_verticalVel * 0.012f, 0.04f, 0.14f);
-                _coyoteTimer = 0.14f;
-                _airJumpsRemaining = 1;
-                _lastWallNormal = Vector3.zero;
-                if (_isWallRunning) EndWallRun();
+                _coyoteTimer = 0.12f;
             }
             else if (_coyoteTimer > 0f)
             {
@@ -346,15 +312,11 @@ namespace Revoker
 
             Vector3 wishDir = transform.right * input.x + transform.forward * input.y;
 
-            // 1. Check automatic ledge vault when airborne moving forward into a ledge
-            if (!grounded && !_isWallRunning && input.y > 0.35f && TryStartVault())
+            // Automatic ledge vault over waist/chest-high cover when jumping forward
+            if (!grounded && input.y > 0.35f && TryStartVault())
                 return;
 
-            // 2. Check / update Wallrun
-            if (!grounded)
-                UpdateWallRun(input, dt);
-
-            // 3. Slide & Crouch logic
+            // Tactical Slide & Crouch
             if (grounded)
             {
                 if (crouchPressed && !_isSliding && _horizontalVel.magnitude >= slideMinEntrySpeed)
@@ -366,7 +328,10 @@ namespace Revoker
                     _slideTimer -= dt;
                     _horizontalVel = Vector3.MoveTowards(_horizontalVel, _slideDir * crouchSpeed, 11f * dt);
                     if (_slideTimer <= 0f || !crouchHeld)
+                    {
                         _isSliding = false;
+                        _lastSlideEndTime = Time.time;
+                    }
                 }
 
                 _isCrouching = !_isSliding && (crouchHeld || !CanStandUp());
@@ -377,86 +342,36 @@ namespace Revoker
                 _isCrouching = false;
             }
 
-            // 4. Horizontal acceleration
-            if (_isWallRunning)
-            {
-                Vector3 wallFwd = Vector3.Cross(_wallNormal, Vector3.up);
-                if (Vector3.Dot(wallFwd, transform.forward) < 0f) wallFwd = -wallFwd;
-                float speed = Mathf.Max(wallRunSpeed, _horizontalVel.magnitude);
-                _horizontalVel = wallFwd * speed - _wallNormal * 2.8f;
-                _verticalVel = Mathf.MoveTowards(_verticalVel, wallRunGravity, 16f * dt);
-
-                _wallStepTimer -= dt;
-                if (_wallStepTimer <= 0f)
-                {
-                    _wallStepTimer = 0.24f;
-                    GameAudio.Instance?.PlayWallRunStep();
-                }
-            }
-            else if (!_isSliding)
+            // Horizontal acceleration
+            if (!_isSliding)
             {
                 float weaponMul = weaponSystem != null ? weaponSystem.ActiveMoveSpeedMultiplier : 1f;
                 float targetSpeed = (_isCrouching ? crouchSpeed : (sprint ? sprintSpeed : walkSpeed)) * weaponMul;
                 Vector3 targetVel = wishDir * targetSpeed;
                 float accel = grounded ? groundAccel : airAccel;
 
-                // Preserve slide-hop / walljump excess air momentum when steering in same direction
                 if (!grounded && _horizontalVel.magnitude > targetSpeed && Vector3.Dot(_horizontalVel.normalized, wishDir) > 0.35f)
                     _horizontalVel = Vector3.MoveTowards(_horizontalVel, wishDir * _horizontalVel.magnitude, airAccel * dt);
                 else
                     _horizontalVel = Vector3.MoveTowards(_horizontalVel, targetVel, accel * dt);
             }
 
-            // 5. Jump / Wall-Jump / Exo Double-Jump
-            if (_jumpBufferTimer > 0f)
+            // Single grounded Jump / Slide-Hop
+            if (_jumpBufferTimer > 0f && _coyoteTimer > 0f)
             {
-                if (_isWallRunning)
-                {
-                    // Wall-Jump Kick!
-                    Vector3 wallFwd = Vector3.Cross(_wallNormal, Vector3.up);
-                    if (Vector3.Dot(wallFwd, transform.forward) < 0f) wallFwd = -wallFwd;
-                    _horizontalVel = _wallNormal * wallJumpAwaySpeed + wallFwd * Mathf.Max(11.5f, _horizontalVel.magnitude * 0.92f);
-                    _verticalVel = wallJumpUpSpeed;
-                    _lastWallNormal = _wallNormal;
-                    _wallRunCooldown = 0.28f;
-                    _airJumpsRemaining = 1;
-                    EndWallRun();
-                    _jumpBufferTimer = 0f;
-                    GameAudio.Instance?.PlayExoJump();
-                    SetStuntBadge("WALL JUMP", 0.65f);
-                }
-                else if (_coyoteTimer > 0f)
-                {
-                    // Ground / Slide-Hop Jump
-                    bool wasSlide = _isSliding;
-                    _isSliding = false;
-                    _coyoteTimer = 0f;
-                    _jumpBufferTimer = 0f;
-                    _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
-                    if (wasSlide)
-                    {
-                        _horizontalVel *= 1.08f;
-                        SetStuntBadge("SLIDE HOP", 0.6f);
-                    }
-                }
-                else if (_airJumpsRemaining > 0)
-                {
-                    // Exo-Thruster Double Jump!
-                    _airJumpsRemaining--;
-                    _jumpBufferTimer = 0f;
-                    _verticalVel = Mathf.Sqrt(-2f * gravity * (jumpHeight * 0.96f));
-                    if (wishDir.sqrMagnitude > 0.05f)
-                        _horizontalVel = wishDir.normalized * Mathf.Max(_horizontalVel.magnitude, walkSpeed * 1.15f);
-                    GameAudio.Instance?.PlayExoJump();
-                    SetStuntBadge("EXO JUMP", 0.55f);
-                }
+                bool wasSlide = _isSliding;
+                _isSliding = false;
+                _coyoteTimer = 0f;
+                _jumpBufferTimer = 0f;
+                _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
+                if (wasSlide)
+                    _horizontalVel *= 1.05f;
             }
 
             if (grounded && _verticalVel < 0f)
                 _verticalVel = -2f;
 
-            if (!_isWallRunning)
-                _verticalVel += gravity * dt;
+            _verticalVel += gravity * dt;
 
             // Smooth CharacterController height for slide/crouch
             float desiredHeight = _isSliding ? 0.95f : (_isCrouching ? 1.15f : _standingHeight);
@@ -476,9 +391,9 @@ namespace Revoker
             _isSliding = true;
             _slideTimer = slideDuration;
             _slideDir = dir;
-            _horizontalVel = dir * Mathf.Max(slideStartSpeed, _horizontalVel.magnitude + 3.2f);
+            _horizontalVel = dir * Mathf.Max(slideStartSpeed, _horizontalVel.magnitude + 3.0f);
             GameAudio.Instance?.PlaySlide();
-            SetStuntBadge("SLIDE", 0.75f);
+            SetStuntBadge("SLIDE", 0.70f);
         }
 
         bool CanStandUp()
@@ -489,71 +404,6 @@ namespace Revoker
             return true;
         }
 
-        void UpdateWallRun(Vector2 input, float dt)
-        {
-            if (_isWallRunning)
-            {
-                _wallRunTimer -= dt;
-                bool stillOnWall = CheckWallSide(_wallRight ? transform.right : -transform.right, out RaycastHit hit);
-                if (!stillOnWall || _wallRunTimer <= 0f || input.y < -0.1f)
-                {
-                    _lastWallNormal = _wallNormal;
-                    _wallRunCooldown = 0.25f;
-                    EndWallRun();
-                }
-                else
-                {
-                    _wallNormal = hit.normal;
-                }
-                return;
-            }
-
-            if (_wallRunCooldown > 0f || (input.y <= 0.1f && _horizontalVel.magnitude < 5.5f))
-                return;
-
-            RaycastHit lHit = default;
-            bool rightHit = CheckWallSide(transform.right, out RaycastHit rHit);
-            bool leftHit = !rightHit && CheckWallSide(-transform.right, out lHit);
-
-            if (rightHit || leftHit)
-            {
-                RaycastHit chosen = rightHit ? rHit : lHit;
-                // Avoid re-attaching to the exact same wall immediately after jumping off it
-                if (_lastWallNormal.sqrMagnitude > 0.1f && Vector3.Dot(chosen.normal, _lastWallNormal) > 0.85f)
-                    return;
-
-                _isWallRunning = true;
-                _wallRight = rightHit;
-                _wallNormal = chosen.normal;
-                _wallRunTimer = wallRunMaxDuration;
-                _wallStepTimer = 0.05f;
-                _airJumpsRemaining = 1;
-                if (_verticalVel < 1.5f) _verticalVel = 1.5f;
-                SetStuntBadge("WALLRUN", 0.5f);
-            }
-        }
-
-        bool CheckWallSide(Vector3 sideDir, out RaycastHit bestHit)
-        {
-            bestHit = default;
-            int mask = ~(1 << playerBodyLayer);
-            Vector3 origin = transform.position + Vector3.up * 1.15f;
-            if (Physics.Raycast(origin, sideDir, out var hit, 0.82f, mask, QueryTriggerInteraction.Ignore))
-            {
-                if (Mathf.Abs(hit.normal.y) < 0.25f && hit.collider.GetComponentInParent<EnemyTarget>() == null && hit.collider.GetComponentInParent<FPSController>() == null)
-                {
-                    bestHit = hit;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        void EndWallRun()
-        {
-            _isWallRunning = false;
-        }
-
         bool TryStartVault()
         {
             int mask = ~(1 << playerBodyLayer);
@@ -562,25 +412,22 @@ namespace Revoker
                 return false;
             if (wallHit.collider.GetComponentInParent<EnemyTarget>() != null) return false;
 
-            // Check space above ledge is clear
-            Vector3 highOrigin = transform.position + Vector3.up * 2.15f;
+            Vector3 highOrigin = transform.position + Vector3.up * 2.05f;
             if (Physics.Raycast(highOrigin, transform.forward, 0.95f, mask, QueryTriggerInteraction.Ignore))
                 return false;
 
-            // Probe downward onto the ledge top surface
-            Vector3 topProbe = wallHit.point + transform.forward * 0.35f + Vector3.up * 1.55f;
-            if (Physics.Raycast(topProbe, Vector3.down, out var topHit, 1.65f, mask, QueryTriggerInteraction.Ignore))
+            Vector3 topProbe = wallHit.point + transform.forward * 0.35f + Vector3.up * 1.45f;
+            if (Physics.Raycast(topProbe, Vector3.down, out var topHit, 1.55f, mask, QueryTriggerInteraction.Ignore))
             {
                 float heightGain = topHit.point.y - transform.position.y;
-                if (topHit.normal.y > 0.72f && heightGain >= 0.5f && heightGain <= 2.05f)
+                if (topHit.normal.y > 0.72f && heightGain >= 0.5f && heightGain <= 1.85f)
                 {
                     _isVaulting = true;
                     _vaultTimer = 0f;
                     _vaultStart = transform.position;
                     _vaultTarget = topHit.point + Vector3.up * 0.08f + transform.forward * 0.35f;
-                    _airJumpsRemaining = 1;
                     GameAudio.Instance?.PlayVault();
-                    SetStuntBadge("VAULT", 0.55f);
+                    SetStuntBadge("VAULT", 0.50f);
                     return true;
                 }
             }
@@ -593,7 +440,7 @@ namespace Revoker
             float t = Mathf.Clamp01(_vaultTimer);
             float ease = 1f - Mathf.Pow(1f - t, 3f);
             Vector3 next = Vector3.Lerp(_vaultStart, _vaultTarget, ease);
-            next.y += Mathf.Sin(t * Mathf.PI) * 0.22f;
+            next.y += Mathf.Sin(t * Mathf.PI) * 0.20f;
             _body.Move(next - transform.position);
             if (t >= 1f)
             {
@@ -606,17 +453,14 @@ namespace Revoker
         void UpdateCameraRigEffects()
         {
             float dt = Time.deltaTime;
-            float targetRoll = _isWallRunning ? (_wallRight ? wallRunCameraTilt : -wallRunCameraTilt)
-                : (_isSliding ? -4.5f : 0f);
+            float targetRoll = _isSliding ? -4.5f : 0f;
             _cameraRoll = Mathf.Lerp(_cameraRoll, targetRoll, dt * 10f);
 
             if (cameraPivot != null)
                 cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, _cameraRoll);
 
             float targetFovBonus = 0f;
-            if (_launchFovTimer > 0f) targetFovBonus = 12f;
-            else if (_isWallRunning) targetFovBonus = 10f;
-            else if (_isSliding) targetFovBonus = 9f;
+            if (_isSliding) targetFovBonus = 7f;
             else if (_horizontalVel.magnitude > walkSpeed + 1.2f) targetFovBonus = 5f;
 
             _fovBonus = Mathf.Lerp(_fovBonus, targetFovBonus, dt * 8f);

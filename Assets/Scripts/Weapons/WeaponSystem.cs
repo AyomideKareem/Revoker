@@ -26,6 +26,7 @@ namespace Revoker
         [Header("Viewmodel Feel")]
         public float baseFov = 70f;
         public float swayAmount = 0.008f;
+        public float knifeIdleTriggerSeconds = 7f;
 
         class RuntimeWeapon
         {
@@ -37,7 +38,8 @@ namespace Revoker
             public Transform ejectPoint;
             public Transform muzzleFlash;
             public Light muzzleLight;
-            public Transform meleePivot;
+            public Transform meleeArmPivot;
+            public Transform meleeKnifePivot;
             public int currentAmmo;
             public int reserveAmmo;
         }
@@ -57,11 +59,19 @@ namespace Revoker
         Vector3 _recoilOffset;
         Coroutine _reloadRoutine;
         Coroutine _meleeRoutine;
+        Coroutine _knifeIdleRoutine;
         bool _isMeleeSwinging;
+        bool _isKnifeIdleTricking;
+        float _knifeIdleTimer;
         int _slashCombo;
-        Transform _quickKnifePivot;
+        GameObject _quickKnifeRoot;
+        Transform _quickKnifeArmPivot;
+        Transform _quickKnifeBladePivot;
         WeaponDefinition _knifeDef;
         bool _firstPersonVisible = true;
+
+        static readonly Vector3 KnifeGripLocalPos = new Vector3(0.00f, -0.04f, -0.02f);
+        static readonly Quaternion KnifeGripLocalRot = Quaternion.Euler(0f, -35f, 18f);
 
         public WeaponDefinition ActiveDefinition => _active?.def;
         public int ActiveIndex => _activeIndex;
@@ -74,6 +84,7 @@ namespace Revoker
         public bool IsAiming => _isAiming;
         public float SpreadKick => _spreadKick;
         public bool IsMeleeActive => _active?.def != null && _active.def.isMelee;
+        public bool IsKnifeIdleTricking => _isKnifeIdleTricking;
         public float ActiveMoveSpeedMultiplier => _active?.def != null ? _active.def.moveSpeedMultiplier : 1f;
 
         public event Action<int, WeaponDefinition> WeaponSwitched;
@@ -95,18 +106,44 @@ namespace Revoker
                     _knifeDef = def;
             }
 
-            if (_knifeDef != null && _knifeDef.gunPrefab != null)
+            if (_knifeDef != null && _knifeDef.gunPrefab != null && armsPrefab != null)
             {
-                var qRoot = new GameObject("QuickKnifePivot");
+                var qRoot = new GameObject("QuickKnifeRig");
                 qRoot.transform.SetParent(transform, false);
-                qRoot.transform.localPosition = new Vector3(0.32f, -0.26f, 0.45f);
-                var kInst = Instantiate(_knifeDef.gunPrefab, qRoot.transform, false);
+                var qArms = Instantiate(armsPrefab, qRoot.transform, false);
+                qArms.name = "FP_Arms_QuickKnife";
+                qArms.transform.localPosition = _knifeDef.armsLocalOffset;
+                qArms.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+
+                var qArmature = qArms.transform.Find("Arms_Armature").gameObject;
+                if (!qArmature.TryGetComponent<Animator>(out var qAnim))
+                    qAnim = qArmature.AddComponent<Animator>();
+                qAnim.runtimeAnimatorController = _knifeDef.armsController;
+                qAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+                foreach (var r in qArms.GetComponentsInChildren<Renderer>(true))
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                }
+                AttachTacticalWristGear(qArmature.transform);
+
+                var qHandR = qArmature.GetComponentsInChildren<Transform>(true).First(t => t.name == "hand_item_r");
+                var qBladePivot = new GameObject("KnifeGripPivot");
+                qBladePivot.transform.SetParent(qHandR, false);
+                qBladePivot.transform.localPosition = KnifeGripLocalPos;
+                qBladePivot.transform.localRotation = KnifeGripLocalRot;
+
+                var kInst = Instantiate(_knifeDef.gunPrefab, qBladePivot.transform, false);
                 kInst.transform.localPosition = Vector3.zero;
-                kInst.transform.localRotation = Quaternion.Euler(-18f, -15f, 18f);
+                kInst.transform.localRotation = Quaternion.identity;
                 foreach (var r in kInst.GetComponentsInChildren<Renderer>(true))
                     r.shadowCastingMode = ShadowCastingMode.Off;
+
                 qRoot.SetActive(false);
-                _quickKnifePivot = qRoot.transform;
+                _quickKnifeRoot = qRoot;
+                _quickKnifeArmPivot = qArms.transform;
+                _quickKnifeBladePivot = qBladePivot.transform;
             }
         }
 
@@ -127,6 +164,7 @@ namespace Revoker
 
             HandleSwitchInput();
             HandleAimAndFireInput();
+            UpdateKnifeIdleTrick();
             UpdateCameraFov();
             UpdateViewModel();
         }
@@ -140,14 +178,33 @@ namespace Revoker
 
             if (def.isMelee)
             {
-                var pivot = new GameObject("KnifePivot");
-                pivot.transform.SetParent(rigRoot.transform, false);
-                pivot.transform.localPosition = new Vector3(0.28f, -0.22f, 0.48f);
-                pivot.transform.localRotation = Quaternion.Euler(-14f, -20f, 12f);
+                var kArms = Instantiate(armsPrefab, rigRoot.transform, false);
+                kArms.name = "FP_Arms";
+                kArms.transform.localPosition = def.armsLocalOffset;
+                kArms.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+
+                var kArmature = kArms.transform.Find("Arms_Armature").gameObject;
+                if (!kArmature.TryGetComponent<Animator>(out var kAnim))
+                    kAnim = kArmature.AddComponent<Animator>();
+                kAnim.runtimeAnimatorController = def.armsController;
+                kAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+                foreach (var r in kArms.GetComponentsInChildren<Renderer>(true))
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                }
+                AttachTacticalWristGear(kArmature.transform);
+
+                var kHandR = kArmature.GetComponentsInChildren<Transform>(true).First(t => t.name == "hand_item_r");
+                var gripPivot = new GameObject("KnifeGripPivot");
+                gripPivot.transform.SetParent(kHandR, false);
+                gripPivot.transform.localPosition = KnifeGripLocalPos;
+                gripPivot.transform.localRotation = KnifeGripLocalRot;
 
                 if (def.gunPrefab != null)
                 {
-                    var kInst = Instantiate(def.gunPrefab, pivot.transform, false);
+                    var kInst = Instantiate(def.gunPrefab, gripPivot.transform, false);
                     kInst.name = def.gunPrefab.name;
                     kInst.transform.localPosition = Vector3.zero;
                     kInst.transform.localRotation = Quaternion.identity;
@@ -160,7 +217,9 @@ namespace Revoker
                 {
                     def = def,
                     root = rigRoot,
-                    meleePivot = pivot.transform,
+                    armsAnimator = kAnim,
+                    meleeArmPivot = kArms.transform,
+                    meleeKnifePivot = gripPivot.transform,
                     currentAmmo = 0,
                     reserveAmmo = 0
                 };
@@ -182,6 +241,8 @@ namespace Revoker
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
             }
+
+            AttachTacticalWristGear(armsArmature.transform);
 
             Animator gunAnim = null;
             Transform muzzleParent = armsInst.transform;
@@ -271,6 +332,58 @@ namespace Revoker
             };
         }
 
+        static void AttachTacticalWristGear(Transform armsArmature)
+        {
+            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            if (lit == null || armsArmature == null) return;
+
+            var strapMat = new Material(lit);
+            strapMat.SetColor("_BaseColor", new Color(0.11f, 0.12f, 0.11f, 1f));
+            strapMat.SetFloat("_Metallic", 0.25f);
+            strapMat.SetFloat("_Smoothness", 0.35f);
+
+            var dialMat = new Material(lit);
+            dialMat.SetColor("_BaseColor", new Color(0.08f, 0.14f, 0.08f, 1f));
+            dialMat.EnableKeyword("_EMISSION");
+            dialMat.SetColor("_EmissionColor", Palette.MilOliveBright * 1.4f);
+
+            var wristL = armsArmature.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "twist_3_arm_l");
+            if (wristL != null)
+            {
+                var band = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                band.name = "TacWatchBand";
+                band.transform.SetParent(wristL, false);
+                band.transform.localPosition = Vector3.zero;
+                band.transform.localRotation = Quaternion.identity;
+                band.transform.localScale = new Vector3(0.082f, 0.024f, 0.082f);
+                Destroy(band.GetComponent<Collider>());
+                var br = band.GetComponent<Renderer>();
+                br.sharedMaterial = strapMat;
+                br.shadowCastingMode = ShadowCastingMode.Off;
+
+                var bezel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                bezel.name = "TacWatchBezel";
+                bezel.transform.SetParent(wristL, false);
+                bezel.transform.localPosition = new Vector3(0f, 0f, 0.042f);
+                bezel.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                bezel.transform.localScale = new Vector3(0.044f, 0.009f, 0.044f);
+                Destroy(bezel.GetComponent<Collider>());
+                var zr = bezel.GetComponent<Renderer>();
+                zr.sharedMaterial = strapMat;
+                zr.shadowCastingMode = ShadowCastingMode.Off;
+
+                var face = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                face.name = "TacWatchDial";
+                face.transform.SetParent(bezel.transform, false);
+                face.transform.localPosition = new Vector3(0f, 0.62f, 0f);
+                face.transform.localScale = new Vector3(0.76f, 0.45f, 0.76f);
+                Destroy(face.GetComponent<Collider>());
+                var fr = face.GetComponent<Renderer>();
+                fr.sharedMaterial = dialMat;
+                fr.shadowCastingMode = ShadowCastingMode.Off;
+            }
+        }
+
         static void CreateFlashQuad(Transform parent, string name, Vector3 pos, Vector3 rotEuler, Vector3 scale, Material mat)
         {
             var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -321,6 +434,8 @@ namespace Revoker
                 StopCoroutine(_reloadRoutine);
                 _reloadRoutine = null;
             }
+            CancelKnifeIdleTrick();
+            _knifeIdleTimer = 0f;
             _isReloading = false;
             _reloadProgress = 0f;
             _isAiming = false;
@@ -349,6 +464,13 @@ namespace Revoker
 
             WeaponSwitched?.Invoke(_activeIndex, _active.def);
             AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, false);
+
+            if (_active.def.isMelee)
+            {
+                _knifeIdleTimer = 0f;
+                if (_knifeIdleRoutine != null) StopCoroutine(_knifeIdleRoutine);
+                _knifeIdleRoutine = StartCoroutine(KnifeDrawFlourishCoroutine());
+            }
         }
 
         public void SetFirstPersonVisible(bool visible)
@@ -482,10 +604,192 @@ namespace Revoker
         bool TryMeleeAttack(WeaponDefinition def, bool heavyThrust, bool isQuickMelee)
         {
             if (def == null || _isMeleeSwinging) return false;
+            CancelKnifeIdleTrick();
+            _knifeIdleTimer = 0f;
             _nextFireTime = Time.time + (heavyThrust ? def.fireInterval * 1.45f : def.fireInterval);
             if (_meleeRoutine != null) StopCoroutine(_meleeRoutine);
             _meleeRoutine = StartCoroutine(MeleeSlashCoroutine(def, heavyThrust, isQuickMelee));
             return true;
+        }
+
+        public void TriggerKnifeIdleTrick()
+        {
+            if (!IsMeleeActive || _isMeleeSwinging || _isKnifeIdleTricking) return;
+            _knifeIdleTimer = 0f;
+            if (_knifeIdleRoutine != null) StopCoroutine(_knifeIdleRoutine);
+            _knifeIdleRoutine = StartCoroutine(KnifeIdleTrickCoroutine());
+        }
+
+        void UpdateKnifeIdleTrick()
+        {
+            if (!IsMeleeActive)
+            {
+                _knifeIdleTimer = 0f;
+                return;
+            }
+
+            var kb = Keyboard.current;
+            if (kb != null && kb.iKey.wasPressedThisFrame && !_isMeleeSwinging && !_isKnifeIdleTricking)
+            {
+                TriggerKnifeIdleTrick();
+                return;
+            }
+
+            bool moving = player != null && (player.CurrentHorizontalSpeed > 0.45f || !player.IsGrounded || player.IsSliding || player.IsCrouching);
+            Vector2 look = Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero;
+
+            if (moving || _isMeleeSwinging)
+            {
+                _knifeIdleTimer = 0f;
+                if (_isKnifeIdleTricking) CancelKnifeIdleTrick();
+                return;
+            }
+
+            if (look.magnitude > 8f)
+                _knifeIdleTimer = 0f;
+
+            if (!_isKnifeIdleTricking)
+            {
+                _knifeIdleTimer += Time.deltaTime;
+                if (_knifeIdleTimer >= knifeIdleTriggerSeconds)
+                    TriggerKnifeIdleTrick();
+            }
+        }
+
+        void CancelKnifeIdleTrick()
+        {
+            if (_knifeIdleRoutine != null)
+            {
+                StopCoroutine(_knifeIdleRoutine);
+                _knifeIdleRoutine = null;
+            }
+            _isKnifeIdleTricking = false;
+            if (_active != null && _active.def.isMelee)
+            {
+                if (_active.meleeArmPivot != null)
+                {
+                    _active.meleeArmPivot.localPosition = _active.def.armsLocalOffset;
+                    _active.meleeArmPivot.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                }
+                if (_active.meleeKnifePivot != null)
+                {
+                    _active.meleeKnifePivot.localPosition = KnifeGripLocalPos;
+                    _active.meleeKnifePivot.localRotation = KnifeGripLocalRot;
+                }
+            }
+        }
+
+        IEnumerator KnifeDrawFlourishCoroutine()
+        {
+            if (_active == null || !_active.def.isMelee) yield break;
+            Transform arm = _active.meleeArmPivot;
+            Transform blade = _active.meleeKnifePivot;
+            Vector3 endPos = _active.def.armsLocalOffset;
+            Vector3 startPos = endPos + new Vector3(0.06f, -0.22f, -0.05f);
+            Quaternion baseArmRot = Quaternion.Euler(0f, 90f, 0f);
+
+            GameAudio.Instance?.PlayKnifeSpin();
+            float dur = 0.34f;
+            for (float t = 0f; t < dur; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / dur);
+                float ease = 1f - Mathf.Pow(1f - k, 3f);
+                if (arm != null)
+                {
+                    arm.localPosition = Vector3.Lerp(startPos, endPos, ease);
+                    arm.localRotation = baseArmRot;
+                }
+                if (blade != null)
+                    blade.localRotation = KnifeGripLocalRot * Quaternion.Euler(0f, 0f, 360f * (1f - ease));
+                yield return null;
+            }
+
+            if (arm != null) { arm.localPosition = endPos; arm.localRotation = baseArmRot; }
+            if (blade != null) { blade.localPosition = KnifeGripLocalPos; blade.localRotation = KnifeGripLocalRot; }
+            _knifeIdleRoutine = null;
+        }
+
+        IEnumerator KnifeIdleTrickCoroutine()
+        {
+            if (_active == null || !_active.def.isMelee) yield break;
+            _isKnifeIdleTricking = true;
+            Transform arm = _active.meleeArmPivot;
+            Transform blade = _active.meleeKnifePivot;
+            Vector3 baseArmPos = _active.def.armsLocalOffset;
+            Quaternion baseArmRot = Quaternion.Euler(0f, 90f, 0f);
+
+            Vector3 inspectArmPos = baseArmPos + new Vector3(-0.04f, 0.045f, 0.05f);
+            Quaternion inspectArmRot = Quaternion.Euler(-8f, 82f, 10f);
+
+            // Beat 1: Raise & angle blade to catch sunlight (0.42s)
+            for (float t = 0f; t < 0.42f; t += Time.deltaTime)
+            {
+                float k = EaseSmooth(t / 0.42f);
+                if (arm != null)
+                {
+                    arm.localPosition = Vector3.Lerp(baseArmPos, inspectArmPos, k);
+                    arm.localRotation = Quaternion.Slerp(baseArmRot, inspectArmRot, k);
+                }
+                if (blade != null)
+                    blade.localRotation = Quaternion.Slerp(KnifeGripLocalRot, KnifeGripLocalRot * Quaternion.Euler(18f, 0f, -24f), k);
+                yield return null;
+            }
+
+            // Beat 2: Double finger-spin twirl (720 deg) with subtle toss pop (0.70s)
+            GameAudio.Instance?.PlayKnifeSpin();
+            for (float t = 0f; t < 0.70f; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / 0.70f);
+                float lift = Mathf.Sin(k * Mathf.PI) * 0.042f;
+                if (arm != null)
+                    arm.localPosition = inspectArmPos + new Vector3(0f, lift, 0f);
+                if (blade != null)
+                    blade.localRotation = KnifeGripLocalRot * Quaternion.Euler(0f, 0f, -720f * k);
+                yield return null;
+            }
+
+            // Beat 3: Snappy catch dip & bevel glance (0.56s)
+            GameAudio.Instance?.PlayKnifeCatch();
+            for (float t = 0f; t < 0.56f; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / 0.56f);
+                float dip = -Mathf.Sin(Mathf.Min(1f, k * 2.5f) * Mathf.PI) * 0.022f;
+                float glance = Mathf.Sin(k * Mathf.PI * 2f) * 22f;
+                if (arm != null)
+                {
+                    arm.localPosition = inspectArmPos + new Vector3(0f, dip, 0f);
+                    arm.localRotation = inspectArmRot * Quaternion.Euler(0f, 0f, glance * 0.35f);
+                }
+                if (blade != null)
+                    blade.localRotation = KnifeGripLocalRot * Quaternion.Euler(glance, 0f, 0f);
+                yield return null;
+            }
+
+            // Beat 4: Reverse 360 spin back to tactical ready grip (0.72s)
+            GameAudio.Instance?.PlayKnifeSpin();
+            for (float t = 0f; t < 0.72f; t += Time.deltaTime)
+            {
+                float k = EaseSmooth(t / 0.72f);
+                if (arm != null)
+                {
+                    arm.localPosition = Vector3.Lerp(inspectArmPos, baseArmPos, k);
+                    arm.localRotation = Quaternion.Slerp(inspectArmRot, baseArmRot, k);
+                }
+                if (blade != null)
+                    blade.localRotation = KnifeGripLocalRot * Quaternion.Euler(0f, 0f, 360f * k);
+                yield return null;
+            }
+
+            if (arm != null) { arm.localPosition = baseArmPos; arm.localRotation = baseArmRot; }
+            if (blade != null) { blade.localPosition = KnifeGripLocalPos; blade.localRotation = KnifeGripLocalRot; }
+            _isKnifeIdleTricking = false;
+            _knifeIdleRoutine = null;
+        }
+
+        static float EaseSmooth(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
         }
 
         IEnumerator MeleeSlashCoroutine(WeaponDefinition def, bool heavyThrust, bool isQuickMelee)
@@ -495,34 +799,52 @@ namespace Revoker
             GameAudio.Instance?.PlayKnifeSlash();
             player?.bodyController?.TriggerFire();
 
-            Transform pivot = isQuickMelee ? _quickKnifePivot : _active?.meleePivot;
-            if (isQuickMelee && _quickKnifePivot != null)
+            Transform arm = isQuickMelee ? _quickKnifeArmPivot : _active?.meleeArmPivot;
+            Transform blade = isQuickMelee ? _quickKnifeBladePivot : _active?.meleeKnifePivot;
+
+            if (isQuickMelee && _quickKnifeRoot != null)
             {
-                _quickKnifePivot.gameObject.SetActive(_firstPersonVisible);
-                _recoilOffset += new Vector3(0f, -0.18f, -0.06f);
+                _quickKnifeRoot.SetActive(_firstPersonVisible);
+                _recoilOffset += new Vector3(0f, -0.22f, -0.08f);
             }
 
-            Vector3 basePos = isQuickMelee ? new Vector3(0.32f, -0.26f, 0.45f) : new Vector3(0.28f, -0.22f, 0.48f);
-            Quaternion baseRot = isQuickMelee ? Quaternion.Euler(-18f, -15f, 18f) : Quaternion.Euler(-14f, -20f, 12f);
+            Vector3 baseArmPos = def.armsLocalOffset;
+            Quaternion baseArmRot = Quaternion.Euler(0f, 90f, 0f);
+
+            Vector3 windupPos = heavyThrust
+                ? baseArmPos + new Vector3(0.05f, -0.08f, -0.10f)
+                : (_slashCombo == 0 ? baseArmPos + new Vector3(0.12f, 0.08f, -0.04f) : baseArmPos + new Vector3(-0.14f, 0.02f, -0.02f));
+            Quaternion windupRot = heavyThrust
+                ? Quaternion.Euler(8f, 92f, -10f)
+                : (_slashCombo == 0 ? Quaternion.Euler(-16f, 76f, -24f) : Quaternion.Euler(10f, 112f, 22f));
 
             Vector3 strikePos = heavyThrust
-                ? new Vector3(0.08f, -0.14f, 0.72f)
-                : (_slashCombo == 0 ? new Vector3(-0.22f, -0.16f, 0.62f) : new Vector3(0.18f, -0.10f, 0.64f));
+                ? baseArmPos + new Vector3(-0.04f, 0.02f, 0.20f)
+                : (_slashCombo == 0 ? baseArmPos + new Vector3(-0.22f, -0.08f, 0.14f) : baseArmPos + new Vector3(0.16f, 0.04f, 0.14f));
             Quaternion strikeRot = heavyThrust
-                ? Quaternion.Euler(4f, 0f, -12f)
-                : (_slashCombo == 0 ? Quaternion.Euler(28f, -85f, 65f) : Quaternion.Euler(-18f, 60f, -55f));
+                ? Quaternion.Euler(-6f, 88f, 12f)
+                : (_slashCombo == 0 ? Quaternion.Euler(22f, 128f, 38f) : Quaternion.Euler(-14f, 64f, -32f));
 
-            float windup = 0.08f;
-            float recovery = heavyThrust ? 0.30f : 0.22f;
+            Quaternion strikeBladeRot = heavyThrust
+                ? KnifeGripLocalRot * Quaternion.Euler(0f, 0f, -55f)
+                : KnifeGripLocalRot * Quaternion.Euler(0f, 0f, _slashCombo == 0 ? -38f : 38f);
+
+            float windup = 0.07f;
+            float swing = 0.08f;
+            float recovery = heavyThrust ? 0.28f : 0.21f;
 
             for (float t = 0f; t < windup; t += Time.deltaTime)
             {
                 float k = Mathf.Clamp01(t / windup);
-                if (pivot != null)
-                {
-                    pivot.localPosition = Vector3.Lerp(basePos, strikePos, k * k);
-                    pivot.localRotation = Quaternion.Slerp(baseRot, strikeRot, k * k);
-                }
+                if (arm != null) { arm.localPosition = Vector3.Lerp(baseArmPos, windupPos, k); arm.localRotation = Quaternion.Slerp(baseArmRot, windupRot, k); }
+                yield return null;
+            }
+
+            for (float t = 0f; t < swing; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / swing);
+                if (arm != null) { arm.localPosition = Vector3.Lerp(windupPos, strikePos, k * k); arm.localRotation = Quaternion.Slerp(windupRot, strikeRot, k * k); }
+                if (blade != null) blade.localRotation = Quaternion.Slerp(KnifeGripLocalRot, strikeBladeRot, k);
                 yield return null;
             }
 
@@ -532,21 +854,15 @@ namespace Revoker
             {
                 float k = Mathf.Clamp01(t / recovery);
                 float ease = 1f - Mathf.Pow(1f - k, 3f);
-                if (pivot != null)
-                {
-                    pivot.localPosition = Vector3.Lerp(strikePos, basePos, ease);
-                    pivot.localRotation = Quaternion.Slerp(strikeRot, baseRot, ease);
-                }
+                if (arm != null) { arm.localPosition = Vector3.Lerp(strikePos, baseArmPos, ease); arm.localRotation = Quaternion.Slerp(strikeRot, baseArmRot, ease); }
+                if (blade != null) blade.localRotation = Quaternion.Slerp(strikeBladeRot, KnifeGripLocalRot, ease);
                 yield return null;
             }
 
-            if (pivot != null)
-            {
-                pivot.localPosition = basePos;
-                pivot.localRotation = baseRot;
-            }
-            if (isQuickMelee && _quickKnifePivot != null)
-                _quickKnifePivot.gameObject.SetActive(false);
+            if (arm != null) { arm.localPosition = baseArmPos; arm.localRotation = baseArmRot; }
+            if (blade != null) { blade.localPosition = KnifeGripLocalPos; blade.localRotation = KnifeGripLocalRot; }
+            if (isQuickMelee && _quickKnifeRoot != null)
+                _quickKnifeRoot.SetActive(false);
 
             _isMeleeSwinging = false;
             _meleeRoutine = null;
@@ -595,6 +911,7 @@ namespace Revoker
             {
                 bool stealthBackstab = bestEnemy.IsVulnerableToBackstab(fwd);
                 float dmg = stealthBackstab ? def.backstabDamage : (heavyThrust ? def.damage * 1.45f : def.damage);
+                bestEnemy.MarkNextHitAsMelee(stealthBackstab);
                 bestEnemy.TakeDamage(dmg, bestHit.point, bestHit.normal, stealthBackstab);
                 GameAudio.Instance?.PlayKnifeHit(stealthBackstab);
                 NotifyHit(stealthBackstab);

@@ -76,7 +76,18 @@ namespace Revoker
         TextMeshProUGUI _aarKillsVal;
         TextMeshProUGUI _aarTimeVal;
         TextMeshProUGUI _aarRatingVal;
+        Transform _aarMedalsStrip;
         Button _nextButton;
+
+        // Top-Center CoD Medal Pop-In Banner
+        RectTransform _medalBannerRoot;
+        CanvasGroup _medalBannerGroup;
+        Image _medalIconImg;
+        TextMeshProUGUI _medalTitleText;
+        TextMeshProUGUI _medalSubText;
+        readonly Queue<MedalAward> _medalQueue = new Queue<MedalAward>();
+        Coroutine _medalRoutine;
+        public bool IsMedalBannerActive => _medalRoutine != null;
 
         float _targetHealthFill = 1f;
         Coroutine _healthTween;
@@ -301,7 +312,7 @@ namespace Revoker
             CreatePanel(topLeft.transform, "TopHairline", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1.5f), Vector2.zero, Palette.MilBorder).raycastTarget = false;
 
             string lvlName = SceneManager.GetActiveScene().name.ToUpperInvariant();
-            string opLabel = lvlName == "LEVEL2" ? "OP 02  //  SECTOR 12: APEX" : "OP 01  //  SECTOR 09: SKYLINE";
+            string opLabel = lvlName == "LEVEL2" ? "OP 02  //  DESERT BASE COMPOUND" : "OP 01  //  KILLHOUSE CARGO YARD";
             _objectiveSectorText = CreateStyledText(topLeft.transform, "SectorText", opLabel, 14, TextAlignmentOptions.MidlineLeft, Palette.MilBrass);
             SetRect(_objectiveSectorText.rectTransform, new Vector2(0f, 0.66f), new Vector2(1f, 1f), new Vector2(18f, 0f), new Vector2(-12f, -2f));
 
@@ -438,6 +449,30 @@ namespace Revoker
             SetRect(_toastText.rectTransform, new Vector2(0.5f, 0.60f), new Vector2(0.5f, 0.60f), new Vector2(-260f, -22f), new Vector2(260f, 22f));
             _toastText.alpha = 0f;
 
+            // Top-Center CoD Medal Pop-In Banner (below Compass, above Crosshair)
+            var medalGo = new GameObject("MedalBanner");
+            medalGo.transform.SetParent(_hudRoot.transform, false);
+            _medalBannerRoot = medalGo.AddComponent<RectTransform>();
+            SetRect(_medalBannerRoot, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-220f, -226f), new Vector2(220f, -84f));
+            _medalBannerGroup = medalGo.AddComponent<CanvasGroup>();
+            _medalBannerGroup.alpha = 0f;
+            _medalBannerGroup.blocksRaycasts = false;
+            _medalBannerGroup.interactable = false;
+
+            var medalIconGo = new GameObject("MedalIcon");
+            medalIconGo.transform.SetParent(_medalBannerRoot, false);
+            _medalIconImg = medalIconGo.AddComponent<Image>();
+            _medalIconImg.preserveAspect = true;
+            _medalIconImg.raycastTarget = false;
+            SetRect(_medalIconImg.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-46f, -92f), new Vector2(46f, 0f));
+
+            _medalTitleText = CreateStyledText(_medalBannerRoot, "MedalTitle", "KINGSLAYER", 24, TextAlignmentOptions.Center, Palette.MilSand);
+            SetRect(_medalTitleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -120f), new Vector2(0f, -92f));
+
+            _medalSubText = CreateStyledText(_medalBannerRoot, "MedalSub", "HEAVY ELIMINATED  +100", 13, TextAlignmentOptions.Center, Palette.MilBrass);
+            SetRect(_medalSubText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -142f), new Vector2(0f, -120f));
+            medalGo.SetActive(false);
+
             // Bottom-center Military Stunt Telemetry Pill
             var stuntBg = CreatePanel(_hudRoot.transform, "StuntPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 44f), new Vector2(160f, 80f), Palette.WithAlpha(Palette.MilBgDark, 0.84f));
             stuntBg.raycastTarget = false;
@@ -493,10 +528,10 @@ namespace Revoker
             var secLbl = CreateStyledText(sectorCard.transform, "SecLbl", "ACTIVE OPERATION  [CLICK TO SWITCH]", 12, TextAlignmentOptions.MidlineLeft, Palette.MilMuted);
             SetRect(secLbl.rectTransform, new Vector2(0f, 0.72f), new Vector2(1f, 1f), new Vector2(18f, 0f), new Vector2(-12f, -4f));
 
-            _sectorTitleText = CreateStyledText(sectorCard.transform, "SecTitle", "OP 01 // SECTOR 09: SKYLINE", 22, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            _sectorTitleText = CreateStyledText(sectorCard.transform, "SecTitle", "OP 01 // KILLHOUSE CARGO YARD", 22, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
             SetRect(_sectorTitleText.rectTransform, new Vector2(0f, 0.36f), new Vector2(1f, 0.74f), new Vector2(18f, 0f), new Vector2(-12f, 0f));
 
-            _sectorIntelText = CreateStyledText(sectorCard.transform, "SecIntel", "14 HOSTILES  •  3-TIER PARKOUR COMPOUND", 13, TextAlignmentOptions.MidlineLeft, Palette.MilOliveBright);
+            _sectorIntelText = CreateStyledText(sectorCard.transform, "SecIntel", "12 HOSTILES  •  CQB 3-LANE MILITARY YARD", 13, TextAlignmentOptions.MidlineLeft, Palette.MilOliveBright);
             SetRect(_sectorIntelText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0.38f), new Vector2(18f, 6f), new Vector2(-12f, 0f));
 
             var secBtn = sectorCard.gameObject.AddComponent<Button>();
@@ -539,7 +574,7 @@ namespace Revoker
             var footer = CreatePanel(_titleRoot.transform, "FooterBar", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 52f), Palette.WithAlpha(Palette.MilBgDark, 0.88f));
             footer.raycastTarget = false;
             CreatePanel(footer.transform, "FooterLine", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1.5f), Vector2.zero, Palette.MilBorder).raycastTarget = false;
-            var controls = CreateStyledText(footer.transform, "ControlsHint", "[WASD] MOVE   •   [SHIFT] SPRINT   •   [C/CTRL] SLIDE   •   [SPACE] WALLRUN / EXO JUMP   •   [F] MELEE   •   [1-5] LOADOUT   •   [V] 1P/3P", 14, TextAlignmentOptions.Center, Palette.MilMuted);
+            var controls = CreateStyledText(footer.transform, "ControlsHint", "[WASD] MOVE   •   [SHIFT] SPRINT   •   [C/CTRL] SLIDE / CROUCH   •   [SPACE] JUMP / VAULT   •   [F] MELEE   •   [1-5] LOADOUT   •   [V] 1P/3P", 14, TextAlignmentOptions.Center, Palette.MilMuted);
             SetRect(controls.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
         }
 
@@ -549,14 +584,14 @@ namespace Revoker
             if (_selectedScene == "Level1")
             {
                 _selectedScene = "Level2";
-                _sectorTitleText.text = "OP 02 // SECTOR 12: APEX";
-                _sectorIntelText.text = "18 HOSTILES  •  HIGH-ALTITUDE GAUNTLET";
+                _sectorTitleText.text = "OP 02 // DESERT BASE COMPOUND";
+                _sectorIntelText.text = "16 HOSTILES  •  FORTIFIED OUTPOST";
             }
             else
             {
                 _selectedScene = "Level1";
-                _sectorTitleText.text = "OP 01 // SECTOR 09: SKYLINE";
-                _sectorIntelText.text = "14 HOSTILES  •  3-TIER PARKOUR COMPOUND";
+                _sectorTitleText.text = "OP 01 // KILLHOUSE CARGO YARD";
+                _sectorIntelText.text = "12 HOSTILES  •  CQB 3-LANE MILITARY YARD";
             }
         }
 
@@ -612,7 +647,7 @@ namespace Revoker
             CreateVolumeSlider(panel.transform, "MOUSE SENSITIVITY", new Vector2(0.5f, 0.44f), FPSController.GlobalSensitivity, 0.04f, 0.40f, v => FPSController.GlobalSensitivity = v);
 
             var intel = CreateStyledText(panel.transform, "IntelTxt",
-                "STUNT OPS:  Sprint + [C/CTRL] to Slide under gates. Jump near glowing walls to Wallrun, [SPACE] to Wall-Jump or Exo Double-Jump.\n" +
+                "TACTICAL MOVEMENT:  Sprint + [C/CTRL] to Slide under steel shutters and into cover. Press [SPACE] at crates/ledges to Vault.\n" +
                 "STEALTH OPS:  Approach unaware enemies quietly and press [F] or equip [5] K-BAR Knife for a silent 1-hit backstab takedown.",
                 14, TextAlignmentOptions.TopLeft, Palette.MilMuted);
             SetRect(intel.rectTransform, new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.34f), Vector2.zero, Vector2.zero);
@@ -660,32 +695,42 @@ namespace Revoker
         void BuildEndScreen(Transform parent)
         {
             _endRoot = CreatePanel(parent, "EndScreen", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.MilBgDark, 0.88f)).gameObject;
-            var card = CreatePanel(_endRoot.transform, "EndCard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360f, -230f), new Vector2(360f, 230f), Palette.MilPanel);
+            var card = CreatePanel(_endRoot.transform, "EndCard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-380f, -275f), new Vector2(380f, 275f), Palette.MilPanel);
             _endTopBar = CreatePanel(card.transform, "TopBar", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -6f), Vector2.zero, Palette.MilOlive);
 
             _endTitleText = CreateStyledText(card.transform, "EndTitle", "MISSION ACCOMPLISHED", 40, TextAlignmentOptions.Center, Palette.MilOliveBright);
-            SetRect(_endTitleText.rectTransform, new Vector2(0f, 0.76f), new Vector2(1f, 0.94f), Vector2.zero, Vector2.zero);
+            SetRect(_endTitleText.rectTransform, new Vector2(0f, 0.80f), new Vector2(1f, 0.95f), Vector2.zero, Vector2.zero);
 
             _endSubtitleText = CreateStyledText(card.transform, "EndSub", "AFTER-ACTION REPORT  //  TASK FORCE 141", 14, TextAlignmentOptions.Center, Palette.MilBrass);
-            SetRect(_endSubtitleText.rectTransform, new Vector2(0f, 0.67f), new Vector2(1f, 0.77f), Vector2.zero, Vector2.zero);
+            SetRect(_endSubtitleText.rectTransform, new Vector2(0f, 0.72f), new Vector2(1f, 0.81f), Vector2.zero, Vector2.zero);
 
             // 4-cell AAR Telemetry Grid
-            _aarScoreVal = CreateAarCell(card.transform, "FINAL SCORE", "0", new Vector2(0.05f, 0.44f), new Vector2(0.27f, 0.63f), Palette.MilBrass);
-            _aarKillsVal = CreateAarCell(card.transform, "ELIMINATIONS", "0 / 0", new Vector2(0.29f, 0.44f), new Vector2(0.51f, 0.63f), Palette.MilSand);
-            _aarTimeVal = CreateAarCell(card.transform, "MISSION TIME", "0.0s", new Vector2(0.53f, 0.44f), new Vector2(0.75f, 0.63f), Palette.MilSand);
-            _aarRatingVal = CreateAarCell(card.transform, "RATING", "A", new Vector2(0.77f, 0.44f), new Vector2(0.95f, 0.63f), Palette.MilOliveBright);
+            _aarScoreVal = CreateAarCell(card.transform, "FINAL SCORE", "0", new Vector2(0.05f, 0.53f), new Vector2(0.27f, 0.70f), Palette.MilBrass);
+            _aarKillsVal = CreateAarCell(card.transform, "ELIMINATIONS", "0 / 0", new Vector2(0.29f, 0.53f), new Vector2(0.51f, 0.70f), Palette.MilSand);
+            _aarTimeVal = CreateAarCell(card.transform, "MISSION TIME", "0.0s", new Vector2(0.53f, 0.53f), new Vector2(0.75f, 0.70f), Palette.MilSand);
+            _aarRatingVal = CreateAarCell(card.transform, "RATING", "A", new Vector2(0.77f, 0.53f), new Vector2(0.95f, 0.70f), Palette.MilOliveBright);
 
-            _nextButton = CreateMilitaryButton(card.transform, "NextBtn", "NEXT OPERATION", new Vector2(0.18f, 0.28f), new Vector2(0.82f, 0.39f), Vector2.zero, Vector2.zero, Palette.MilOlive, Palette.MilSand, Palette.MilBrass, () =>
+            // AAR Earned Medals Strip
+            var medalsBg = CreatePanel(card.transform, "AarMedalsBg", new Vector2(0.05f, 0.36f), new Vector2(0.95f, 0.50f), Vector2.zero, Vector2.zero, Palette.MilBgDark);
+            var medalsLbl = CreateStyledText(medalsBg.transform, "MedalsLbl", "MEDALS EARNED", 11, TextAlignmentOptions.TopLeft, Palette.MilMuted);
+            SetRect(medalsLbl.rectTransform, new Vector2(0f, 0.72f), new Vector2(1f, 1f), new Vector2(10f, 0f), new Vector2(-10f, -3f));
+            var stripGo = new GameObject("MedalsStrip");
+            stripGo.transform.SetParent(medalsBg.transform, false);
+            var stripRt = stripGo.AddComponent<RectTransform>();
+            SetRect(stripRt, new Vector2(0f, 0f), new Vector2(1f, 0.76f), new Vector2(10f, 4f), new Vector2(-10f, -2f));
+            _aarMedalsStrip = stripRt;
+
+            _nextButton = CreateMilitaryButton(card.transform, "NextBtn", "NEXT OPERATION", new Vector2(0.18f, 0.24f), new Vector2(0.82f, 0.33f), Vector2.zero, Vector2.zero, Palette.MilOlive, Palette.MilSand, Palette.MilBrass, () =>
             {
                 GameAudio.Instance?.PlayUiClick();
                 GameLoop.Instance?.LoadNextLevel();
             });
-            CreateMilitaryButton(card.transform, "RetryBtn", "REDEPLOY", new Vector2(0.18f, 0.16f), new Vector2(0.82f, 0.25f), Vector2.zero, Vector2.zero, Palette.MilBgDark, Palette.MilSand, Palette.MilOlive, () =>
+            CreateMilitaryButton(card.transform, "RetryBtn", "REDEPLOY", new Vector2(0.18f, 0.14f), new Vector2(0.82f, 0.22f), Vector2.zero, Vector2.zero, Palette.MilBgDark, Palette.MilSand, Palette.MilOlive, () =>
             {
                 GameAudio.Instance?.PlayUiClick();
                 GameLoop.Instance?.RestartLevel();
             });
-            CreateMilitaryButton(card.transform, "EndMenuBtn", "RETURN TO HQ", new Vector2(0.18f, 0.04f), new Vector2(0.82f, 0.13f), Vector2.zero, Vector2.zero, Palette.MilBgDark, Palette.MilMuted, Palette.MilBorder, () =>
+            CreateMilitaryButton(card.transform, "EndMenuBtn", "RETURN TO HQ", new Vector2(0.18f, 0.04f), new Vector2(0.82f, 0.12f), Vector2.zero, Vector2.zero, Palette.MilBgDark, Palette.MilMuted, Palette.MilBorder, () =>
             {
                 GameAudio.Instance?.PlayUiClick();
                 GameLoop.Instance?.ReturnToMenu();
@@ -733,6 +778,7 @@ namespace Revoker
 
                 bool hasNext = won && loop != null && !string.IsNullOrEmpty(loop.nextSceneName);
                 _nextButton.gameObject.SetActive(hasNext);
+                PopulateAarMedals();
 
                 if (won) TriggerScreenFlash(Palette.MilOliveBright, 0.35f, 0.25f);
             }
@@ -889,9 +935,102 @@ namespace Revoker
             }
         }
 
+        public void EnqueueMedal(MedalAward award)
+        {
+            if (this == null || !isActiveAndEnabled || _medalBannerRoot == null) return;
+            _medalQueue.Enqueue(award);
+            if (_medalRoutine == null)
+                _medalRoutine = StartCoroutine(MedalQueueCoroutine());
+        }
+
+        IEnumerator MedalQueueCoroutine()
+        {
+            _medalBannerRoot.gameObject.SetActive(true);
+            while (_medalQueue.Count > 0)
+            {
+                var award = _medalQueue.Dequeue();
+                if (_toastText != null) _toastText.alpha = 0f;
+
+                _medalIconImg.sprite = award.icon != null ? award.icon : MedalSystem.Instance?.GetIcon(award.type);
+                _medalIconImg.enabled = _medalIconImg.sprite != null;
+                _medalTitleText.text = award.title;
+                _medalSubText.text = $"{award.subtitle}  +{award.bonusPoints}";
+                _medalSubText.color = award.highTier ? Palette.MilBrass : Palette.MilOliveBright;
+
+                GameAudio.Instance?.PlayMedalEarned(award.highTier);
+
+                // Elastic scale punch-in (1.65 -> 1.0)
+                yield return Ease.Tween(0.22f, k =>
+                {
+                    float s = Mathf.Lerp(1.65f, 1.0f, k);
+                    _medalIconImg.rectTransform.localScale = Vector3.one * s;
+                    _medalBannerGroup.alpha = Mathf.Clamp01(k * 1.4f);
+                }, Ease.OutBack, true);
+
+                _medalIconImg.rectTransform.localScale = Vector3.one;
+                _medalBannerGroup.alpha = 1f;
+
+                float hold = _medalQueue.Count > 0 ? 1.15f : 1.85f;
+                yield return new WaitForSecondsRealtime(hold);
+
+                // Crisp fade-out
+                yield return Ease.Tween(0.28f, k =>
+                {
+                    _medalBannerGroup.alpha = 1f - k;
+                }, Ease.OutCubic, true);
+            }
+
+            _medalBannerGroup.alpha = 0f;
+            _medalBannerRoot.gameObject.SetActive(false);
+            _medalRoutine = null;
+        }
+
+        void PopulateAarMedals()
+        {
+            if (_aarMedalsStrip == null) return;
+            for (int i = _aarMedalsStrip.childCount - 1; i >= 0; i--)
+                Destroy(_aarMedalsStrip.GetChild(i).gameObject);
+
+            var ms = MedalSystem.Instance;
+            if (ms == null || ms.EarnedCounts.Count == 0)
+            {
+                var none = CreateStyledText(_aarMedalsStrip, "None", "NO MEDALS EARNED THIS OPERATION", 12, TextAlignmentOptions.Center, Palette.MilMuted);
+                SetRect(none.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                return;
+            }
+
+            int idx = 0;
+            const int maxShow = 6;
+            float slotW = 1f / maxShow;
+            foreach (var kv in ms.EarnedCounts)
+            {
+                if (idx >= maxShow) break;
+                float x0 = idx * slotW;
+                float x1 = x0 + slotW;
+
+                var cell = new GameObject($"Medal_{kv.Key}");
+                cell.transform.SetParent(_aarMedalsStrip, false);
+                var crt = cell.AddComponent<RectTransform>();
+                SetRect(crt, new Vector2(x0, 0f), new Vector2(x1, 1f), new Vector2(2f, 0f), new Vector2(-2f, 0f));
+
+                var iconGo = new GameObject("Icon");
+                iconGo.transform.SetParent(crt, false);
+                var img = iconGo.AddComponent<Image>();
+                img.sprite = ms.GetIcon(kv.Key);
+                img.preserveAspect = true;
+                img.raycastTarget = false;
+                SetRect(img.rectTransform, new Vector2(0.5f, 0.28f), new Vector2(0.5f, 0.96f), new Vector2(-22f, 0f), new Vector2(22f, 0f));
+
+                var cnt = CreateStyledText(crt, "Cnt", $"x{kv.Value}", 12, TextAlignmentOptions.Center, Palette.MilBrass);
+                SetRect(cnt.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0.30f), Vector2.zero, Vector2.zero);
+                idx++;
+            }
+        }
+
         public void ShowBannerToast(string message, Color color)
         {
             if (this == null || !isActiveAndEnabled) return;
+            if (_medalRoutine != null) return;
             if (_toastRoutine != null) StopCoroutine(_toastRoutine);
             _toastRoutine = StartCoroutine(ToastCoroutine(message, color));
         }

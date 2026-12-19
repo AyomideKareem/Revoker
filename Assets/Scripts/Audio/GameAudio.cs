@@ -62,6 +62,10 @@ namespace Revoker
         AudioClip _knifeSlashClip;
         AudioClip _knifeHitClip;
         AudioClip _knifeClinkClip;
+        AudioClip _knifeSpinClip;
+        AudioClip _knifeCatchClip;
+        AudioClip _medalStdClip;
+        AudioClip _medalHighClip;
 
         const int SampleRate = 44100;
 
@@ -121,6 +125,9 @@ namespace Revoker
         public void PlayKnifeSlash() => PlaySfx(_knifeSlashClip, 0.55f, Random.Range(0.94f, 1.12f));
         public void PlayKnifeHit(bool stealthKill) => PlaySfx(_knifeHitClip, stealthKill ? 0.80f : 0.65f, stealthKill ? 0.88f : Random.Range(0.96f, 1.08f));
         public void PlayKnifeWallClink() => PlaySfx(_knifeClinkClip, 0.52f, Random.Range(0.92f, 1.15f));
+        public void PlayKnifeSpin() => PlaySfx(_knifeSpinClip, 0.36f, Random.Range(0.96f, 1.12f));
+        public void PlayKnifeCatch() => PlaySfx(_knifeCatchClip, 0.42f, Random.Range(0.92f, 1.06f));
+        public void PlayMedalEarned(bool highTier) => PlaySfx(highTier ? _medalHighClip : _medalStdClip, highTier ? 0.65f : 0.52f, 1f);
 
         void PlaySfx(AudioClip clip, float baseVol, float pitch)
         {
@@ -149,6 +156,10 @@ namespace Revoker
             _knifeSlashClip = CreateNoiseBurst("SFX_KnifeSlash", 0.14f, 0.68f);
             _knifeHitClip = CreateToneEnvelope("SFX_KnifeHit", 0.16f, 420f, 110f, 0.82f, true);
             _knifeClinkClip = CreateDoublePing("SFX_KnifeClink", 0.11f, 2200f, 3150f);
+            _knifeSpinClip = CreateToneEnvelope("SFX_KnifeSpin", 0.15f, 1450f, 2400f, 0.38f, true);
+            _knifeCatchClip = CreateToneEnvelope("SFX_KnifeCatch", 0.07f, 240f, 95f, 0.55f, true);
+            _medalStdClip = CreateDoublePing("SFX_MedalStd", 0.22f, 784f, 1046.5f);
+            _medalHighClip = CreateMilestoneClip();
         }
 
         static void ApplyEdgeFade(float[] samples)
