@@ -26,6 +26,8 @@ namespace Revoker
         public RuntimeAnimatorController armsController;
         public RuntimeAnimatorController gunController;
         public Vector3 armsLocalOffset = new Vector3(0.08f, 0.00f, -0.03f);
+        public Vector3 gunLocalOffset = Vector3.zero;
+        public Vector3 gunLocalEuler = Vector3.zero;
         public Vector3 muzzleLocalOffset = new Vector3(-0.63f, 0.14f, 0f);
         public float muzzleFlashScale = 0.24f;
 
@@ -57,8 +59,17 @@ namespace Revoker
         public float viewmodelRecoilKick = 0.025f;
 
         [Header("Audio")]
+        public AudioClip fireClip;
+        public AudioClip reloadClip;
         public float audioPitch = 1.0f;
         public float audioGain = 0.55f;
+
+        [Header("Sniper Scope")]
+        public bool useScopeOverlay;
+        public float scopeZoomFov = 18f;
+        public float scopeAltZoomFov = 10f;
+        public float scopeSwayAmplitude = 0.28f;
+        public float scopeSensitivityMultiplier = 0.28f;
 
         [Header("Melee")]
         public bool isMelee;

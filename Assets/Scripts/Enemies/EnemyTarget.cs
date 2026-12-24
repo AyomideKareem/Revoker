@@ -71,6 +71,12 @@ namespace Revoker
         public float leadPredictionFactor = 0.40f;
         public Mesh bulletMesh;
 
+        [Header("Range Target Mode")]
+        public bool passiveRangeTarget;
+        public float patrolHalfSpan = 6.5f;
+        public Vector3 patrolAxis = Vector3.right;
+        public float passiveMoveSpeed = 2.6f;
+
         [Header("Rig References")]
         public Transform visualRoot;
         public Transform coreVisual;
@@ -85,6 +91,9 @@ namespace Revoker
         public TacticalState CurrentState => _state;
         public AlertLevel CurrentAlertLevel => _alertLevel;
         public float Awareness => _awareness;
+        public float LastDamagedTime { get; private set; } = -99f;
+        public Vector3 OverheadAnchorPosition => transform.position + Vector3.up * (_isCrouching ? 1.72f : 2.18f);
+        public Vector3 CenterMassPosition => transform.position + Vector3.up * (_isCrouching ? 0.95f : 1.35f);
 
         NavMeshAgent _agent;
         AudioSource _gunAudio;
@@ -104,6 +113,8 @@ namespace Revoker
         float _smoothMoveX;
         float _smoothMoveZ;
         TacticalState _state = TacticalState.Patrol;
+        int _passiveDir = 1;
+        float _passivePauseTimer;
         bool _hasTakenDamage;
         bool _lastHitCrit;
         bool _lastHitMelee;
@@ -162,6 +173,11 @@ namespace Revoker
             CurrentHealth = maxHealth;
             _ammoInMag = magazineSize;
             _spawnPos = transform.position;
+            if (passiveRangeTarget)
+            {
+                canShoot = false;
+                _passiveDir = Random.value > 0.5f ? 1 : -1;
+            }
             _fireTimer = Random.Range(0.7f, fireCooldown);
             _decisionTimer = Random.Range(0.05f, 0.35f);
 
@@ -204,7 +220,7 @@ namespace Revoker
 
         public void ReceiveSquadAlert(Vector3 position, bool isDirectCombatShout)
         {
-            if (!IsAlive) return;
+            if (!IsAlive || passiveRangeTarget) return;
             _lastKnownPlayerPos = position;
 
             if (isDirectCombatShout)
@@ -244,6 +260,12 @@ namespace Revoker
                 _flashTimer -= dt;
                 if (_flashTimer <= 0f && muzzleFlash != null)
                     muzzleFlash.gameObject.SetActive(false);
+            }
+
+            if (passiveRangeTarget)
+            {
+                UpdatePassiveRangeTarget(dt);
+                return;
             }
 
             var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
@@ -534,6 +556,39 @@ namespace Revoker
             _agent.ResetPath();
         }
 
+        void UpdatePassiveRangeTarget(float dt)
+        {
+            Vector3 axis = patrolAxis.sqrMagnitude > 0.001f ? patrolAxis.normalized : Vector3.right;
+            axis.y = 0f;
+            if (axis.sqrMagnitude < 0.001f) axis = Vector3.right;
+            axis.Normalize();
+
+            if (_passivePauseTimer > 0f)
+            {
+                _passivePauseTimer -= dt;
+                StopAgent();
+            }
+            else if (_agent != null && _agent.enabled && _agent.isOnNavMesh)
+            {
+                Vector3 goal = _spawnPos + axis * (_passiveDir * patrolHalfSpan);
+                if (!_agent.hasPath || _agent.remainingDistance < 0.65f)
+                {
+                    if (_agent.hasPath && _agent.remainingDistance < 0.65f)
+                    {
+                        _passiveDir = -_passiveDir;
+                        _passivePauseTimer = Random.Range(0.35f, 0.90f);
+                        StopAgent();
+                    }
+                    else
+                    {
+                        SetDestinationSafe(goal, passiveMoveSpeed);
+                    }
+                }
+            }
+
+            UpdateFacingAndAnimation(null, false, dt);
+        }
+
         void UpdateFacingAndAnimation(FPSController player, bool hasCombatSight, float dt)
         {
             if (_reloadTimer > 0f) _reloadTimer -= dt;
@@ -693,6 +748,7 @@ namespace Revoker
         {
             if (!IsAlive) return;
 
+            LastDamagedTime = Time.time;
             bool firstHit = !_hasTakenDamage;
             _hasTakenDamage = true;
             _lastHitCrit = isCritical;
@@ -711,6 +767,8 @@ namespace Revoker
                 Die(firstHit);
                 return;
             }
+
+            if (passiveRangeTarget) return;
 
             // Survived hit -> immediately snap to Combat and alert same-squad mates
             var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;

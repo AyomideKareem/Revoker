@@ -31,6 +31,7 @@ namespace Revoker
         public WeaponSystem Weapon { get; private set; }
         public int EnemiesTotal { get; private set; }
         public int EnemiesRemaining => _enemies.Count;
+        public IReadOnlyCollection<EnemyTarget> ActiveEnemies => _enemies;
         public int EnemiesDefeated { get; private set; }
         public int Score { get; private set; }
         public float ElapsedSeconds { get; private set; }

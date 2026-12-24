@@ -44,5 +44,12 @@ MonoBehaviour:
   cameraRecoilPitch: 1
   cameraRecoilYaw: 0.3
   viewmodelRecoilKick: 0.024
+  fireClip: {fileID: 8300000, guid: f89dfe22d24b8ad4fa8a0f2a4369bb33, type: 3}
+  reloadClip: {fileID: 0}
   audioPitch: 1
-  audioGain: 0.55
+  audioGain: 0.8
+  isMelee: 0
+  meleeRange: 2.6
+  meleeRadius: 0.52
+  backstabDamage: 160
+  moveSpeedMultiplier: 1

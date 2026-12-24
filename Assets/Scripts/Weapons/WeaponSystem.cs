@@ -69,6 +69,13 @@ namespace Revoker
         Transform _quickKnifeBladePivot;
         WeaponDefinition _knifeDef;
         bool _firstPersonVisible = true;
+        float _scopeBlend;
+        bool _isHighZoom;
+        bool _isHoldingBreath;
+        float _breathRemaining = 4f;
+        const float MaxBreathSeconds = 4f;
+        bool _forcedScope;
+        bool _wasScopedHidden;
 
         static readonly Vector3 KnifeGripLocalPos = new Vector3(0.00f, -0.04f, -0.02f);
         static readonly Quaternion KnifeGripLocalRot = Quaternion.Euler(0f, -35f, 18f);
@@ -86,6 +93,26 @@ namespace Revoker
         public bool IsMeleeActive => _active?.def != null && _active.def.isMelee;
         public bool IsKnifeIdleTricking => _isKnifeIdleTricking;
         public float ActiveMoveSpeedMultiplier => _active?.def != null ? _active.def.moveSpeedMultiplier : 1f;
+        public bool IsSniperActive => _active?.def != null && _active.def.useScopeOverlay;
+        public float ScopeBlend => _scopeBlend;
+        public bool IsScopedIn => IsSniperActive && _scopeBlend > 0.72f;
+        public bool IsHighZoom => _isHighZoom;
+        public bool IsHoldingBreath => _isHoldingBreath;
+        public float BreathRemaining01 => Mathf.Clamp01(_breathRemaining / MaxBreathSeconds);
+        public float CurrentZoomFactor => IsSniperActive ? (baseFov / Mathf.Max(6f, _isHighZoom ? _active.def.scopeAltZoomFov : _active.def.scopeZoomFov)) : 1f;
+        public float CurrentLookSensitivityMultiplier => IsScopedIn ? (_isHighZoom ? _active.def.scopeSensitivityMultiplier * 0.62f : _active.def.scopeSensitivityMultiplier) : (_isAiming ? 0.65f : 1f);
+
+        public void ForceScopeForVerification(bool scoped, bool highZoom = false)
+        {
+            _forcedScope = scoped;
+            _isHighZoom = highZoom;
+            if (!scoped)
+            {
+                _scopeBlend = 0f;
+                player?.SetScopeSway(0f, 0f);
+                if (_active != null) ApplyViewVisibility(_active);
+            }
+        }
 
         public event Action<int, WeaponDefinition> WeaponSwitched;
         public event Action<int, int, bool> AmmoChanged;
@@ -164,6 +191,7 @@ namespace Revoker
 
             HandleSwitchInput();
             HandleAimAndFireInput();
+            UpdateSniperScope();
             UpdateKnifeIdleTrick();
             UpdateCameraFov();
             UpdateViewModel();
@@ -252,8 +280,8 @@ namespace Revoker
                 var handR = armsArmature.GetComponentsInChildren<Transform>(true).First(t => t.name == "hand_item_r");
                 var gunInst = Instantiate(def.gunPrefab, handR, false);
                 gunInst.name = def.gunPrefab.name;
-                gunInst.transform.localPosition = Vector3.zero;
-                gunInst.transform.localRotation = Quaternion.identity;
+                gunInst.transform.localPosition = def.gunLocalOffset;
+                gunInst.transform.localRotation = Quaternion.Euler(def.gunLocalEuler);
                 muzzleParent = gunInst.transform;
 
                 var gunArmature = gunInst.GetComponentsInChildren<Transform>(true)
@@ -408,6 +436,7 @@ namespace Revoker
                 else if (kb.digit3Key.wasPressedThisFrame) SwitchTo(2);
                 else if (kb.digit4Key.wasPressedThisFrame) SwitchTo(3);
                 else if (kb.digit5Key.wasPressedThisFrame) SwitchTo(4);
+                else if (kb.digit6Key.wasPressedThisFrame) SwitchTo(5);
                 else if (kb.fKey.wasPressedThisFrame) TryQuickMelee();
                 else if (kb.qKey.wasPressedThisFrame && _rigs.Count > 1)
                     SwitchTo(_previousIndex != _activeIndex ? _previousIndex : (_activeIndex + 1) % _rigs.Count);
@@ -417,10 +446,18 @@ namespace Revoker
             if (mouse != null && _rigs.Count > 1)
             {
                 float scroll = mouse.scroll.y.ReadValue();
-                if (scroll > 0.1f)
-                    SwitchTo((_activeIndex + 1) % _rigs.Count);
-                else if (scroll < -0.1f)
-                    SwitchTo((_activeIndex - 1 + _rigs.Count) % _rigs.Count);
+                if (IsSniperActive && _isAiming)
+                {
+                    if (scroll > 0.1f && !_isHighZoom) { _isHighZoom = true; GameAudio.Instance?.PlayUiClick(); }
+                    else if (scroll < -0.1f && _isHighZoom) { _isHighZoom = false; GameAudio.Instance?.PlayUiClick(); }
+                }
+                else
+                {
+                    if (scroll > 0.1f)
+                        SwitchTo((_activeIndex + 1) % _rigs.Count);
+                    else if (scroll < -0.1f)
+                        SwitchTo((_activeIndex - 1 + _rigs.Count) % _rigs.Count);
+                }
             }
         }
 
@@ -439,6 +476,12 @@ namespace Revoker
             _isReloading = false;
             _reloadProgress = 0f;
             _isAiming = false;
+            _scopeBlend = 0f;
+            _isHighZoom = false;
+            _isHoldingBreath = false;
+            _forcedScope = false;
+            _wasScopedHidden = false;
+            player?.SetScopeSway(0f, 0f);
             _spreadKick = 0f;
             _recoilOffset = Vector3.zero;
             if (_active?.muzzleFlash != null) _active.muzzleFlash.gameObject.SetActive(false);
@@ -482,8 +525,9 @@ namespace Revoker
         void ApplyViewVisibility(RuntimeWeapon rig)
         {
             if (rig?.root == null) return;
+            bool show = _firstPersonVisible && !IsScopedIn;
             foreach (var r in rig.root.GetComponentsInChildren<Renderer>(true))
-                r.enabled = _firstPersonVisible;
+                r.enabled = show;
         }
 
         void HandleAimAndFireInput()
@@ -504,8 +548,14 @@ namespace Revoker
                 return;
             }
 
-            _isAiming = mouse != null && mouse.rightButton.isPressed && !_isReloading;
+            _isAiming = (_forcedScope || (mouse != null && mouse.rightButton.isPressed)) && !_isReloading;
             _active.armsAnimator?.SetBool("Aiming", _isAiming);
+
+            if (IsSniperActive && _isAiming && kb != null && kb.zKey.wasPressedThisFrame)
+            {
+                _isHighZoom = !_isHighZoom;
+                GameAudio.Instance?.PlayUiClick();
+            }
 
             if (kb != null && kb.rKey.wasPressedThisFrame)
                 TryStartReload();
@@ -539,36 +589,23 @@ namespace Revoker
             _active.currentAmmo--;
             AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, _isReloading);
 
-            GameAudio.Instance?.PlayWeaponShot(def.audioPitch, def.audioGain);
-            _recoilOffset += new Vector3(0f, 0.004f, -def.viewmodelRecoilKick);
-            _spreadKick = Mathf.Min(1f, _spreadKick + (def.fireMode == FireMode.FullAuto ? 0.25f : 0.55f));
-
-            if (player != null)
-            {
-                float adsFactor = _isAiming ? 0.65f : 1f;
-                float yawKick = UnityEngine.Random.Range(-def.cameraRecoilYaw, def.cameraRecoilYaw) * adsFactor;
-                player.AddRecoilKick(yawKick, def.cameraRecoilPitch * adsFactor);
-                player.bodyController?.TriggerFire();
-            }
-
-            TriggerMuzzleFlash();
-            _active.armsAnimator?.SetTrigger("Fire");
-            _active.gunAnimator?.SetTrigger("Fire");
-
+            // Sample true aim direction & spread BEFORE applying camera recoil or spread kick!
             Camera cam = Camera.main;
             Vector3 origin = cam != null ? cam.transform.position : transform.position;
-            SquadCoordinator.Instance?.NotifyGunshot(origin, 26f);
             Vector3 forward = cam != null ? cam.transform.forward : transform.forward;
-            Vector3 muzzleOrigin = (_firstPersonVisible && _active.muzzlePoint != null)
-                ? _active.muzzlePoint.position
-                : (player?.bodyController?.GetWorldMuzzlePosition() ?? (origin + forward * 0.6f));
+            Vector3 muzzleOrigin = IsScopedIn
+                ? (origin + forward * 0.20f)
+                : ((_firstPersonVisible && _active.muzzlePoint != null)
+                    ? _active.muzzlePoint.position
+                    : (player?.bodyController?.GetWorldMuzzlePosition() ?? (origin + forward * 0.6f)));
 
-            // Muzzle smoke + shell ejection
-            VfxPool.Instance?.SpawnBurst(muzzleOrigin, Palette.WithAlpha(Palette.TextMuted, 0.45f), 3, 0.35f, 0.65f);
-            if (_firstPersonVisible && _active.ejectPoint != null && def.shellMesh != null && cam != null)
-                VfxPool.Instance?.SpawnShell(_active.ejectPoint.position, cam.transform.right, cam.transform.up, cam.transform.forward, def.shellMesh);
+            float spreadDeg = IsScopedIn
+                ? 0f
+                : (_isAiming
+                    ? (def.adsSpreadDegrees + _spreadKick * 0.25f)
+                    : (def.hipSpreadDegrees + _spreadKick * 1.1f));
 
-            float spreadDeg = (_isAiming ? def.adsSpreadDegrees : def.hipSpreadDegrees) + _spreadKick * 1.1f;
+            SquadCoordinator.Instance?.NotifyGunshot(origin, 26f);
 
             for (int p = 0; p < Mathf.Max(1, def.pelletsPerShot); p++)
             {
@@ -585,6 +622,30 @@ namespace Revoker
                     def.projectileMesh,
                     Palette.PickupAmmo);
             }
+
+            // Now apply audio, recoil kick, spread bloom, muzzle flash, and animations AFTER shot leaves barrel
+            GameAudio.Instance?.PlayWeaponShot(def.fireClip, def.audioPitch, def.audioGain);
+            if (def.useScopeOverlay)
+                StartCoroutine(DelayedBoltCycleCoroutine());
+            _recoilOffset += new Vector3(0f, 0.004f, -def.viewmodelRecoilKick);
+            _spreadKick = Mathf.Min(1f, _spreadKick + (def.fireMode == FireMode.FullAuto ? 0.25f : 0.55f));
+
+            if (player != null)
+            {
+                float adsFactor = _isAiming ? 0.65f : 1f;
+                float yawKick = UnityEngine.Random.Range(-def.cameraRecoilYaw, def.cameraRecoilYaw) * adsFactor;
+                player.AddRecoilKick(yawKick, def.cameraRecoilPitch * adsFactor);
+                player.bodyController?.TriggerFire();
+            }
+
+            TriggerMuzzleFlash();
+            _active.armsAnimator?.SetTrigger("Fire");
+            _active.gunAnimator?.SetTrigger("Fire");
+
+            // Muzzle smoke + shell ejection
+            VfxPool.Instance?.SpawnBurst(muzzleOrigin, Palette.WithAlpha(Palette.TextMuted, 0.45f), 3, 0.35f, 0.65f);
+            if (_firstPersonVisible && !IsScopedIn && _active.ejectPoint != null && def.shellMesh != null && cam != null)
+                VfxPool.Instance?.SpawnShell(_active.ejectPoint.position, cam.transform.right, cam.transform.up, cam.transform.forward, def.shellMesh);
 
             if (_active.currentAmmo == 0 && _active.reserveAmmo > 0)
                 TryStartReload();
@@ -960,7 +1021,7 @@ namespace Revoker
             _reloadProgress = 0f;
             _active.armsAnimator?.SetBool("Aiming", false);
             AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, true);
-            GameAudio.Instance?.PlayReload();
+            GameAudio.Instance?.PlayReload(_active.def.reloadClip);
             _active.armsAnimator?.SetTrigger("Reload");
             _active.gunAnimator?.SetTrigger("Reload");
 
@@ -991,11 +1052,61 @@ namespace Revoker
             _flashTimer = 0.065f;
         }
 
+        IEnumerator DelayedBoltCycleCoroutine()
+        {
+            yield return new WaitForSeconds(0.26f);
+            GameAudio.Instance?.PlayBoltCycle();
+        }
+
+        void UpdateSniperScope()
+        {
+            float dt = Time.deltaTime;
+            float targetBlend = (IsSniperActive && _isAiming) ? 1f : 0f;
+            _scopeBlend = Mathf.MoveTowards(_scopeBlend, targetBlend, dt * 6.5f);
+
+            bool shouldHide = IsScopedIn;
+            if (shouldHide != _wasScopedHidden)
+            {
+                _wasScopedHidden = shouldHide;
+                if (_active != null) ApplyViewVisibility(_active);
+            }
+
+            if (IsScopedIn)
+            {
+                var kb = Keyboard.current;
+                bool wantHold = kb != null && kb.leftShiftKey.isPressed;
+                if (wantHold && _breathRemaining > 0.05f)
+                {
+                    _isHoldingBreath = true;
+                    _breathRemaining = Mathf.Max(0f, _breathRemaining - dt);
+                }
+                else
+                {
+                    _isHoldingBreath = false;
+                    _breathRemaining = Mathf.Min(MaxBreathSeconds, _breathRemaining + dt * 0.75f);
+                }
+
+                float amp = _isHoldingBreath ? 0f : _active.def.scopeSwayAmplitude;
+                float t = Time.time;
+                float swayYaw = Mathf.Sin(t * 1.45f) * amp;
+                float swayPitch = Mathf.Sin(t * 2.90f + 0.6f) * amp * 0.75f;
+                player?.SetScopeSway(swayYaw, swayPitch);
+            }
+            else
+            {
+                _isHoldingBreath = false;
+                _breathRemaining = Mathf.Min(MaxBreathSeconds, _breathRemaining + dt * 0.9f);
+                player?.SetScopeSway(0f, 0f);
+            }
+        }
+
         void UpdateCameraFov()
         {
             var cam = Camera.main;
             if (cam == null || _active == null) return;
-            float baseTarget = _isAiming ? _active.def.adsFov : baseFov;
+            float baseTarget = _isAiming
+                ? (IsSniperActive ? (_isHighZoom ? _active.def.scopeAltZoomFov : _active.def.scopeZoomFov) : _active.def.adsFov)
+                : baseFov;
             float stuntBonus = player != null ? player.FovBonus * (_isAiming ? 0.25f : 1f) : 0f;
             cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, baseTarget + stuntBonus, Time.deltaTime * _active.def.adsSpeed);
         }

@@ -144,18 +144,80 @@ namespace Revoker
             bestHit = default;
             int count = Physics.RaycastNonAlloc(origin, direction, _hitBuffer, distance, ~0, QueryTriggerInteraction.Ignore);
             float minDist = float.MaxValue;
-            bool found = false;
+            float closestWallDist = distance;
+            bool foundExact = false;
+            bool exactIsEnemy = false;
+
             for (int i = 0; i < count; i++)
             {
                 var h = _hitBuffer[i];
-                if (h.distance < minDist && IsValidTarget(h.collider))
+                if (!IsValidTarget(h.collider)) continue;
+
+                bool isEnemy = h.collider.GetComponent<EnemyWeakpoint>() != null || h.collider.GetComponentInParent<EnemyTarget>() != null;
+                if (!isEnemy && h.distance < closestWallDist)
+                    closestWallDist = h.distance;
+
+                if (h.distance < minDist)
                 {
                     minDist = h.distance;
                     bestHit = h;
-                    found = true;
+                    foundExact = true;
+                    exactIsEnemy = isEnemy;
                 }
             }
-            return found;
+
+            if (foundExact && exactIsEnemy)
+                return true;
+
+            // Wall-safe Call of Duty bullet hit-forgiveness for player shots (never penetrates cover!)
+            if (_isPlayerShot && closestWallDist > 0.05f)
+            {
+                float assistRadius = _damage >= 100f ? 0.16f : 0.10f;
+                int sCount = Physics.SphereCastNonAlloc(origin, assistRadius, direction, _hitBuffer, closestWallDist, ~0, QueryTriggerInteraction.Ignore);
+                float bestEnemyDist = float.MaxValue;
+                bool foundEnemy = false;
+                RaycastHit bestEnemyHit = default;
+                float bestHeadDist = float.MaxValue;
+                bool foundHead = false;
+                RaycastHit bestHeadHit = default;
+
+                for (int i = 0; i < sCount; i++)
+                {
+                    var h = _hitBuffer[i];
+                    if (h.collider == null || h.distance >= closestWallDist) continue;
+                    if (h.collider.GetComponent<EnemyWeakpoint>() != null)
+                    {
+                        if (h.distance < bestHeadDist)
+                        {
+                            bestHeadDist = h.distance;
+                            bestHeadHit = h;
+                            foundHead = true;
+                        }
+                    }
+                    else if (h.collider.GetComponentInParent<EnemyTarget>() != null)
+                    {
+                        if (h.distance < bestEnemyDist)
+                        {
+                            bestEnemyDist = h.distance;
+                            bestEnemyHit = h;
+                            foundEnemy = true;
+                        }
+                    }
+                }
+
+                if (foundHead && (!foundEnemy || bestHeadDist <= bestEnemyDist + 0.35f))
+                {
+                    bestHit = bestHeadHit;
+                    return true;
+                }
+                if (foundEnemy)
+                {
+                    bestHit = bestEnemyHit;
+                    return true;
+                }
+            }
+
+            return foundExact;
         }
 
         bool IsValidTarget(Collider col)

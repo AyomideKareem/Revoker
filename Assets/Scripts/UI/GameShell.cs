@@ -20,6 +20,8 @@ namespace Revoker
         public static GameShell Instance { get; private set; }
 
         static Sprite _solidSprite;
+        static Sprite _vignetteSprite;
+        static Sprite _scopeMaskSprite;
 
         Canvas _canvas;
         GameObject _hudRoot;
@@ -53,6 +55,37 @@ namespace Revoker
         TextMeshProUGUI _toastText;
         Image _flashOverlay;
         Image _damageVignette;
+        Image _lowHealthVignette;
+        TextMeshProUGUI _lowHealthWarnText;
+        float _lowHealthAlpha;
+        float _heartbeatPhase;
+
+        // Overhead Enemy Health Bars
+        RectTransform _enemyBarsRoot;
+        Camera _hudCam;
+        readonly RaycastHit[] _barLosHits = new RaycastHit[16];
+        readonly List<EnemyBarWidget> _barPool = new List<EnemyBarWidget>();
+        readonly Dictionary<EnemyTarget, EnemyBarWidget> _activeBars = new Dictionary<EnemyTarget, EnemyBarWidget>();
+        readonly HashSet<EnemyTarget> _visibleEnemiesThisFrame = new HashSet<EnemyTarget>();
+        readonly List<EnemyTarget> _staleEnemiesBuffer = new List<EnemyTarget>();
+
+        public float LowHealthVignetteAlpha => _lowHealthVignette != null ? _lowHealthVignette.color.a : 0f;
+        public int VisibleEnemyBarCount { get; private set; }
+
+        class EnemyBarWidget
+        {
+            public RectTransform root;
+            public CanvasGroup group;
+            public Image frameBorder;
+            public Image bg;
+            public Image trailFill;
+            public Image hpFill;
+            public Image highlightStrip;
+            public Image alertPip;
+            public TextMeshProUGUI roleText;
+            public float displayedTrailFill = 1f;
+            public EnemyTarget boundEnemy;
+        }
 
         // Reticle & 4-spoke X-Hitmarker
         RectTransform[] _crosshairTicks;
@@ -89,6 +122,15 @@ namespace Revoker
         Coroutine _medalRoutine;
         public bool IsMedalBannerActive => _medalRoutine != null;
 
+        // Tactical Sniper Scope Overlay
+        GameObject _sniperScopeRoot;
+        CanvasGroup _sniperScopeGroup;
+        TextMeshProUGUI _scopeRangeText;
+        TextMeshProUGUI _scopeZoomText;
+        TextMeshProUGUI _scopeBreathText;
+        TextMeshProUGUI _scopeLockText;
+        Image _scopeBreathFill;
+
         float _targetHealthFill = 1f;
         Coroutine _healthTween;
         Coroutine _toastRoutine;
@@ -109,6 +151,105 @@ namespace Revoker
                 }
                 return _solidSprite;
             }
+        }
+
+        static Sprite VignetteSprite
+        {
+            get
+            {
+                if (_vignetteSprite == null)
+                    _vignetteSprite = CreateRadialVignetteSprite(256);
+                return _vignetteSprite;
+            }
+        }
+
+        static Sprite ScopeMaskSprite
+        {
+            get
+            {
+                if (_scopeMaskSprite == null)
+                    _scopeMaskSprite = CreateSniperScopeMaskSprite(512);
+                return _scopeMaskSprite;
+            }
+        }
+
+        static Sprite CreateSniperScopeMaskSprite(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            var pixels = new Color32[size * size];
+
+            Color matteBlack = new Color(0.016f, 0.022f, 0.018f, 1f);
+            Color bezelDark = new Color(0.11f, 0.13f, 0.12f, 1f);
+            Color bezelRim = new Color(0.28f, 0.30f, 0.25f, 1f);
+
+            float invHalf = 2f / (size - 1);
+            for (int y = 0; y < size; y++)
+            {
+                float ny = y * invHalf - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = x * invHalf - 1f;
+                    float r = Mathf.Sqrt(nx * nx + ny * ny);
+
+                    Color c;
+                    if (r >= 0.915f)
+                    {
+                        c = matteBlack;
+                    }
+                    else if (r >= 0.870f)
+                    {
+                        float t = (r - 0.870f) / 0.045f;
+                        float rimHighlight = Mathf.Exp(-Mathf.Pow((t - 0.35f) / 0.22f, 2f));
+                        c = Color.Lerp(bezelDark, bezelRim, rimHighlight * 0.7f);
+                        c.a = 1f;
+                    }
+                    else
+                    {
+                        float vig = Mathf.SmoothStep(0.68f, 0.870f, r);
+                        c = new Color(0.02f, 0.03f, 0.025f, vig * vig * 0.82f);
+                    }
+                    pixels[y * size + x] = (Color32)c;
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
+        }
+
+        static Sprite CreateRadialVignetteSprite(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            var pixels = new Color32[size * size];
+
+            Color innerRed = new Color(0.82f, 0.11f, 0.11f, 1f);
+            Color outerCrimson = new Color(0.36f, 0.02f, 0.03f, 1f);
+
+            for (int y = 0; y < size; y++)
+            {
+                float ny = (y / (float)(size - 1)) * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = (x / (float)(size - 1)) * 2f - 1f;
+                    // Elliptical distance (slightly tighter vertically so top/bottom frame screen crisply)
+                    float r = Mathf.Sqrt(nx * nx * 0.92f + ny * ny * 1.08f);
+                    float edge = Mathf.SmoothStep(0.45f, 1.18f, r);
+                    float ang = Mathf.Atan2(ny, nx);
+                    float grit = 0.88f + 0.12f * Mathf.Sin(ang * 7f + r * 5f) * Mathf.Cos(ang * 13f - r * 3f);
+                    float alpha = Mathf.Clamp01(edge * grit);
+                    Color c = Color.Lerp(innerRed, outerCrimson, Mathf.SmoothStep(0.55f, 1.25f, r));
+                    c.a = alpha;
+                    pixels[y * size + x] = (Color32)c;
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
         }
 
         void Awake()
@@ -162,8 +303,9 @@ namespace Revoker
             if (_crosshairTicks != null && loop.Weapon != null)
             {
                 var w = loop.Weapon;
+                bool hideForScope = w.ScopeBlend > 0.45f;
                 float spread = (w.IsAiming ? 5f : (w.IsMeleeActive ? 7f : 12f)) + w.SpreadKick * 18f;
-                float alpha = w.IsAiming ? 0.35f : 0.90f;
+                float alpha = hideForScope ? 0f : (w.IsAiming ? 0.35f : 0.90f);
                 _crosshairTicks[0].anchoredPosition = new Vector2(0f, spread);
                 _crosshairTicks[1].anchoredPosition = new Vector2(0f, -spread);
                 _crosshairTicks[2].anchoredPosition = new Vector2(-spread, 0f);
@@ -183,6 +325,9 @@ namespace Revoker
             }
 
             UpdateCompassAndStuntHud();
+            UpdateLowHealthEffect();
+            UpdateEnemyHealthBars();
+            UpdateSniperScopeOverlay();
         }
 
         void UpdateCompassAndStuntHud()
@@ -283,8 +428,21 @@ namespace Revoker
 
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            _damageVignette = CreatePanel(canvasGo.transform, "DamageVignette", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.MilAlert, 0f));
+            var lowHpGo = new GameObject("LowHealthVignette");
+            lowHpGo.transform.SetParent(canvasGo.transform, false);
+            _lowHealthVignette = lowHpGo.AddComponent<Image>();
+            _lowHealthVignette.sprite = VignetteSprite;
+            _lowHealthVignette.color = new Color(1f, 1f, 1f, 0f);
+            _lowHealthVignette.raycastTarget = false;
+            SetRect(_lowHealthVignette.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            var dmgGo = new GameObject("DamageVignette");
+            dmgGo.transform.SetParent(canvasGo.transform, false);
+            _damageVignette = dmgGo.AddComponent<Image>();
+            _damageVignette.sprite = VignetteSprite;
+            _damageVignette.color = new Color(1f, 1f, 1f, 0f);
             _damageVignette.raycastTarget = false;
+            SetRect(_damageVignette.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
             _flashOverlay = CreatePanel(canvasGo.transform, "FlashOverlay", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.MilOliveBright, 0f));
             _flashOverlay.raycastTarget = false;
@@ -305,6 +463,14 @@ namespace Revoker
             var rt = _hudRoot.AddComponent<RectTransform>();
             SetRect(rt, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
+            // Overhead enemy health bars layer (first child so it renders behind crosshair, medals & HUD cards)
+            var barsGo = new GameObject("EnemyHealthBars");
+            barsGo.transform.SetParent(_hudRoot.transform, false);
+            _enemyBarsRoot = barsGo.AddComponent<RectTransform>();
+            SetRect(_enemyBarsRoot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            BuildSniperScopeOverlay(_hudRoot.transform);
+
             // Top-left: Mission Objective & Score block
             var topLeft = CreatePanel(_hudRoot.transform, "ObjectiveCard", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(36f, -124f), new Vector2(396f, -32f), Palette.WithAlpha(Palette.MilBgDark, 0.82f));
             topLeft.raycastTarget = false;
@@ -312,7 +478,9 @@ namespace Revoker
             CreatePanel(topLeft.transform, "TopHairline", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -1.5f), Vector2.zero, Palette.MilBorder).raycastTarget = false;
 
             string lvlName = SceneManager.GetActiveScene().name.ToUpperInvariant();
-            string opLabel = lvlName == "LEVEL2" ? "OP 02  //  DESERT BASE COMPOUND" : "OP 01  //  KILLHOUSE CARGO YARD";
+            string opLabel = lvlName == "SNIPERRANGE"
+                ? "OP 03  //  SNIPER PLAYTEST RANGE"
+                : (lvlName == "LEVEL2" ? "OP 02  //  DESERT BASE COMPOUND" : "OP 01  //  KILLHOUSE CARGO YARD");
             _objectiveSectorText = CreateStyledText(topLeft.transform, "SectorText", opLabel, 14, TextAlignmentOptions.MidlineLeft, Palette.MilBrass);
             SetRect(_objectiveSectorText.rectTransform, new Vector2(0f, 0.66f), new Vector2(1f, 1f), new Vector2(18f, 0f), new Vector2(-12f, -2f));
 
@@ -357,16 +525,20 @@ namespace Revoker
             _healthFill.fillAmount = 1f;
             _healthFill.raycastTarget = false;
 
-            // Bottom-right: 5-Slot Compact Loadout Strip + CoD Ammo Cluster
-            _slotBgs = new Image[5];
-            _slotUnderlines = new Image[5];
-            _slotIcons = new Image[5];
-            _slotLabels = new TextMeshProUGUI[5];
-            float slotW = 70f;
-            float slotGap = 6f;
-            for (int i = 0; i < 5; i++)
+            _lowHealthWarnText = CreateStyledText(_hudRoot.transform, "LowHealthWarn", "CRITICAL VITALS", 13, TextAlignmentOptions.MidlineLeft, Palette.MilAlert);
+            SetRect(_lowHealthWarnText.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 118f), new Vector2(260f, 140f));
+            _lowHealthWarnText.gameObject.SetActive(false);
+
+            // Bottom-right: 6-Slot Compact Loadout Strip + CoD Ammo Cluster
+            _slotBgs = new Image[6];
+            _slotUnderlines = new Image[6];
+            _slotIcons = new Image[6];
+            _slotLabels = new TextMeshProUGUI[6];
+            float slotW = 58f;
+            float slotGap = 5f;
+            for (int i = 0; i < 6; i++)
             {
-                float rightEdge = -36f - (4 - i) * (slotW + slotGap);
+                float rightEdge = -36f - (5 - i) * (slotW + slotGap);
                 var slotBg = CreatePanel(_hudRoot.transform, $"WeaponSlot_{i + 1}", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(rightEdge - slotW, 146f), new Vector2(rightEdge, 194f), Palette.WithAlpha(Palette.MilBgDark, 0.78f));
                 slotBg.raycastTarget = false;
                 _slotBgs[i] = slotBg;
@@ -587,6 +759,12 @@ namespace Revoker
                 _sectorTitleText.text = "OP 02 // DESERT BASE COMPOUND";
                 _sectorIntelText.text = "16 HOSTILES  •  FORTIFIED OUTPOST";
             }
+            else if (_selectedScene == "Level2")
+            {
+                _selectedScene = "SniperRange";
+                _sectorTitleText.text = "OP 03 // SNIPER PLAYTEST RANGE";
+                _sectorIntelText.text = "12 MOVING TARGETS  •  NON-HOSTILE RANGE";
+            }
             else
             {
                 _selectedScene = "Level1";
@@ -600,7 +778,7 @@ namespace Revoker
             var panel = CreatePanel(parent, "ArmoryDrawer", new Vector2(0.43f, 0.16f), new Vector2(0.84f, 0.84f), Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.MilBgDark, 0.94f));
             CreatePanel(panel.transform, "TopBrass", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -4f), Vector2.zero, Palette.MilBrass).raycastTarget = false;
 
-            var hdr = CreateStyledText(panel.transform, "Hdr", "TACTICAL ARMORY  //  5-SLOT LOADOUT", 24, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            var hdr = CreateStyledText(panel.transform, "Hdr", "TACTICAL ARMORY  //  6-SLOT LOADOUT", 24, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
             SetRect(hdr.rectTransform, new Vector2(0f, 0.88f), new Vector2(1f, 1f), new Vector2(28f, 0f), new Vector2(-20f, -6f));
 
             (string slot, string name, string role, float dmg, float rof, float mob)[] specs =
@@ -609,13 +787,14 @@ namespace Revoker
                 ("02", "VX-45 SMG", "CLOSE-QUARTERS AUTO", 0.36f, 0.95f, 0.88f),
                 ("03", "MK-4 CARBINE", "TACTICAL ASSAULT RIFLE", 0.62f, 0.78f, 0.76f),
                 ("04", "M8 BREACHER", "PUMP-ACTION SHOTGUN", 0.96f, 0.30f, 0.72f),
-                ("05", "K-BAR TACTICAL", "SILENT MELEE  •  +15% SPEED", 0.85f, 0.68f, 1.00f)
+                ("05", "K-BAR TACTICAL", "SILENT MELEE  •  +15% SPEED", 0.85f, 0.68f, 1.00f),
+                ("06", "AX-50 MARKSMAN", "BOLT-ACTION SNIPER  •  6X/10X OPTIC", 1.00f, 0.22f, 0.68f)
             };
 
             for (int i = 0; i < specs.Length; i++)
             {
-                float yTop = 0.84f - i * 0.155f;
-                float yBot = yTop - 0.135f;
+                float yTop = 0.85f - i * 0.132f;
+                float yBot = yTop - 0.116f;
                 var row = CreatePanel(panel.transform, $"WeaponRow_{i}", new Vector2(0.04f, yBot), new Vector2(0.96f, yTop), Vector2.zero, Vector2.zero, Palette.MilPanel);
                 CreatePanel(row.transform, "Stripe", new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(4f, 0f), i == 4 ? Palette.MilBrass : Palette.MilOlive).raycastTarget = false;
 
@@ -757,6 +936,29 @@ namespace Revoker
             _hudRoot.SetActive(!isTitle && state == RunState.Running);
             _pauseRoot.SetActive(!isTitle && state == RunState.Paused);
             _endRoot.SetActive(!isTitle && (state == RunState.Won || state == RunState.Lost));
+
+            if (state != RunState.Running)
+            {
+                _lowHealthAlpha = 0f;
+                if (_lowHealthVignette != null)
+                {
+                    _lowHealthVignette.color = new Color(1f, 1f, 1f, 0f);
+                    _lowHealthVignette.rectTransform.localScale = Vector3.one;
+                }
+                if (_damageVignette != null)
+                    _damageVignette.color = new Color(1f, 1f, 1f, 0f);
+                if (_lowHealthWarnText != null)
+                    _lowHealthWarnText.gameObject.SetActive(false);
+                if (_enemyBarsRoot != null)
+                    _enemyBarsRoot.gameObject.SetActive(false);
+                if (_sniperScopeRoot != null)
+                    _sniperScopeRoot.SetActive(false);
+                VisibleEnemyBarCount = 0;
+            }
+            else if (_enemyBarsRoot != null)
+            {
+                _enemyBarsRoot.gameObject.SetActive(true);
+            }
 
             if (state == RunState.Won || state == RunState.Lost)
             {
@@ -1067,10 +1269,407 @@ namespace Revoker
         void TriggerDamageVignette()
         {
             if (_flashRoutine != null) StopCoroutine(_flashRoutine);
-            _flashRoutine = StartCoroutine(Ease.Tween(0.28f, k =>
+            _flashRoutine = StartCoroutine(Ease.Tween(0.32f, k =>
             {
-                _damageVignette.color = Palette.WithAlpha(Palette.MilAlert, 0.36f * (1f - k));
+                _damageVignette.color = new Color(1f, 1f, 1f, 0.72f * (1f - k));
             }, Ease.OutCubic, true));
+        }
+
+        void UpdateLowHealthEffect()
+        {
+            if (_lowHealthVignette == null) return;
+            var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
+            float hpRatio = (player != null && player.maxHealth > 0f)
+                ? Mathf.Clamp01(player.CurrentHealth / player.maxHealth)
+                : 1f;
+
+            if (player == null || hpRatio > 0.40f)
+            {
+                _lowHealthAlpha = Mathf.MoveTowards(_lowHealthAlpha, 0f, Time.unscaledDeltaTime * 2.4f);
+                _lowHealthVignette.color = new Color(1f, 1f, 1f, _lowHealthAlpha);
+                _lowHealthVignette.rectTransform.localScale = Vector3.one;
+                if (_lowHealthWarnText != null && _lowHealthWarnText.gameObject.activeSelf)
+                    _lowHealthWarnText.gameObject.SetActive(false);
+                return;
+            }
+
+            float sev = Mathf.Clamp01((0.40f - hpRatio) / 0.30f);
+            float bpm = Mathf.Lerp(68f, 122f, sev);
+            float period = 60f / bpm;
+            _heartbeatPhase += Time.unscaledDeltaTime / period;
+            if (_heartbeatPhase >= 1f)
+            {
+                _heartbeatPhase -= 1f;
+                if (hpRatio <= 0.32f)
+                    GameAudio.Instance?.PlayHeartbeat(0.35f + 0.65f * sev);
+            }
+
+            // Cardiac double-thump pulse curve (lub-dub)
+            float p = _heartbeatPhase;
+            float beat1 = Mathf.Exp(-Mathf.Pow((p - 0.08f) / 0.07f, 2f));
+            float beat2 = 0.55f * Mathf.Exp(-Mathf.Pow((p - 0.28f) / 0.08f, 2f));
+            float pulse = Mathf.Clamp01(beat1 + beat2);
+
+            float baseAlpha = Mathf.Lerp(0.14f, 0.52f, sev);
+            float pulseAlpha = pulse * Mathf.Lerp(0.18f, 0.44f, sev);
+            float targetAlpha = Mathf.Clamp01(baseAlpha + pulseAlpha);
+            _lowHealthAlpha = Mathf.Lerp(_lowHealthAlpha, targetAlpha, Mathf.Clamp01(Time.unscaledDeltaTime * 14f));
+
+            _lowHealthVignette.color = new Color(1f, 1f, 1f, _lowHealthAlpha);
+            float scale = 1f + pulse * 0.025f * (0.4f + 0.6f * sev);
+            _lowHealthVignette.rectTransform.localScale = Vector3.one * scale;
+
+            if (_lowHealthWarnText != null)
+            {
+                bool showWarn = hpRatio <= 0.30f;
+                if (_lowHealthWarnText.gameObject.activeSelf != showWarn)
+                    _lowHealthWarnText.gameObject.SetActive(showWarn);
+                if (showWarn)
+                    _lowHealthWarnText.color = Palette.WithAlpha(Palette.MilAlert, 0.55f + 0.45f * pulse);
+            }
+        }
+
+        EnemyBarWidget AcquireEnemyBarWidget(EnemyTarget enemy)
+        {
+            if (_activeBars.TryGetValue(enemy, out var existing))
+                return existing;
+
+            EnemyBarWidget widget = null;
+            for (int i = 0; i < _barPool.Count; i++)
+            {
+                if (_barPool[i].boundEnemy == null)
+                {
+                    widget = _barPool[i];
+                    break;
+                }
+            }
+
+            if (widget == null)
+            {
+                widget = CreateEnemyBarWidget();
+                _barPool.Add(widget);
+            }
+
+            widget.boundEnemy = enemy;
+            widget.displayedTrailFill = enemy.maxHealth > 0f ? Mathf.Clamp01(enemy.CurrentHealth / enemy.maxHealth) : 1f;
+            _activeBars[enemy] = widget;
+            return widget;
+        }
+
+        EnemyBarWidget CreateEnemyBarWidget()
+        {
+            var go = new GameObject($"EnemyBar_{_barPool.Count}");
+            go.transform.SetParent(_enemyBarsRoot, false);
+            var root = go.AddComponent<RectTransform>();
+            root.anchorMin = new Vector2(0.5f, 0.5f);
+            root.anchorMax = new Vector2(0.5f, 0.5f);
+            root.pivot = new Vector2(0.5f, 0f);
+            root.sizeDelta = new Vector2(96f, 26f);
+
+            var group = go.AddComponent<CanvasGroup>();
+            group.blocksRaycasts = false;
+            group.interactable = false;
+
+            // Top row: Alert diamond pip + uppercase military role label
+            var pip = CreatePanel(root, "AlertPip", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(2f, -10f), new Vector2(8f, -4f), Palette.MilMuted);
+            pip.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+            pip.raycastTarget = false;
+
+            var roleText = CreateStyledText(root, "RoleLabel", "RIFLEMAN", 9.5f, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            SetRect(roleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(13f, -14f), new Vector2(0f, 0f));
+
+            // Bar frame: 1px border + dark backing
+            var frame = CreatePanel(root, "Frame", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(0f, 10f), Palette.MilBorder);
+            frame.raycastTarget = false;
+
+            var bg = CreatePanel(frame.transform, "Bg", Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f), Palette.WithAlpha(Palette.MilBgDark, 0.88f));
+            bg.raycastTarget = false;
+
+            // Inner fills (trail behind active health)
+            var trail = CreatePanel(bg.transform, "TrailFill", Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f), Palette.WithAlpha(Palette.MilBrass, 0.85f));
+            trail.type = Image.Type.Filled;
+            trail.fillMethod = Image.FillMethod.Horizontal;
+            trail.fillAmount = 1f;
+            trail.raycastTarget = false;
+
+            var hp = CreatePanel(bg.transform, "HpFill", Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f), Palette.MilAlert);
+            hp.type = Image.Type.Filled;
+            hp.fillMethod = Image.FillMethod.Horizontal;
+            hp.fillAmount = 1f;
+            hp.raycastTarget = false;
+
+            var sheen = CreatePanel(bg.transform, "Sheen", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, -2.5f), new Vector2(-1f, -1f), new Color(1f, 1f, 1f, 0.16f));
+            sheen.raycastTarget = false;
+
+            go.SetActive(false);
+            return new EnemyBarWidget
+            {
+                root = root,
+                group = group,
+                frameBorder = frame,
+                bg = bg,
+                trailFill = trail,
+                hpFill = hp,
+                highlightStrip = sheen,
+                alertPip = pip,
+                roleText = roleText
+            };
+        }
+
+        bool HasBarLineOfSight(Vector3 camPos, EnemyTarget enemy)
+        {
+            Vector3 target = enemy.CenterMassPosition;
+            Vector3 delta = target - camPos;
+            float dist = delta.magnitude;
+            if (dist < 0.05f) return true;
+
+            int count = Physics.RaycastNonAlloc(camPos, delta / dist, _barLosHits, dist, ~0, QueryTriggerInteraction.Ignore);
+            float maxClearDist = dist - 0.35f;
+            for (int i = 0; i < count; i++)
+            {
+                var h = _barLosHits[i];
+                if (h.collider == null || h.distance >= maxClearDist) continue;
+                if (h.collider.GetComponentInParent<FPSController>() != null) continue;
+                var hitEnemy = h.collider.GetComponentInParent<EnemyTarget>();
+                if (hitEnemy == enemy) continue;
+                return false;
+            }
+            return true;
+        }
+
+        void BuildSniperScopeOverlay(Transform parent)
+        {
+            _sniperScopeRoot = new GameObject("SniperScopeOverlay");
+            _sniperScopeRoot.transform.SetParent(parent, false);
+            var rootRt = _sniperScopeRoot.AddComponent<RectTransform>();
+            SetRect(rootRt, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _sniperScopeGroup = _sniperScopeRoot.AddComponent<CanvasGroup>();
+            _sniperScopeGroup.alpha = 0f;
+            _sniperScopeGroup.blocksRaycasts = false;
+            _sniperScopeGroup.interactable = false;
+
+            Color matteBlack = new Color(0.016f, 0.022f, 0.018f, 1f);
+            // Widescreen matte black sidebars outside the central 1080x1080 square lens
+            CreatePanel(rootRt, "SideMaskL", new Vector2(0f, 0f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(-538f, 0f), matteBlack).raycastTarget = false;
+            CreatePanel(rootRt, "SideMaskR", new Vector2(0.5f, 0f), new Vector2(1f, 1f), new Vector2(538f, 0f), Vector2.zero, matteBlack).raycastTarget = false;
+
+            // Central 1080x1080 circular optic aperture & anodized housing bezel
+            var lensGo = new GameObject("ScopeLensMask");
+            lensGo.transform.SetParent(rootRt, false);
+            var lensImg = lensGo.AddComponent<Image>();
+            lensImg.sprite = ScopeMaskSprite;
+            lensImg.color = Color.white;
+            lensImg.raycastTarget = false;
+            SetRect(lensImg.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-540f, -540f), new Vector2(540f, 540f));
+
+            // Razor-sharp Mil-Dot Duplex Crosshair Reticle
+            Color etched = new Color(0.04f, 0.05f, 0.04f, 0.92f);
+            // Full-span thin hairlines
+            CreatePanel(lensImg.transform, "HairH", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-470f, -0.75f), new Vector2(470f, 0.75f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "HairV", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.75f, -470f), new Vector2(0.75f, 470f), etched).raycastTarget = false;
+
+            // Thick outer duplex posts (Left, Right, Bottom — classic CoD AX-50 / Intervention reticle)
+            CreatePanel(lensImg.transform, "PostL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-475f, -2.5f), new Vector2(-175f, 2.5f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "PostR", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(175f, -2.5f), new Vector2(475f, 2.5f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "PostB", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.5f, -475f), new Vector2(2.5f, -175f), etched).raycastTarget = false;
+
+            // Mil-dot windage & elevation hash ticks
+            for (int m = 1; m <= 5; m++)
+            {
+                float d = m * 32f;
+                float halfH = (m % 2 == 0) ? 7f : 4.5f;
+                CreatePanel(lensImg.transform, $"MilL_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-d - 0.75f, -halfH), new Vector2(-d + 0.75f, halfH), etched).raycastTarget = false;
+                CreatePanel(lensImg.transform, $"MilR_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(d - 0.75f, -halfH), new Vector2(d + 0.75f, halfH), etched).raycastTarget = false;
+                CreatePanel(lensImg.transform, $"MilU_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-halfH, d - 0.75f), new Vector2(halfH, d + 0.75f), etched).raycastTarget = false;
+                float stadiaW = halfH + m * 2.5f;
+                CreatePanel(lensImg.transform, $"MilD_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-stadiaW, -d - 0.75f), new Vector2(stadiaW, -d + 0.75f), etched).raycastTarget = false;
+            }
+
+            // Illuminated red ballistic center dot
+            CreatePanel(lensImg.transform, "CenterDot", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.2f, -2.2f), new Vector2(2.2f, 2.2f), Palette.MilAlert).raycastTarget = false;
+
+            // Digital Ballistic Optic Telemetry Readouts
+            _scopeLockText = CreateStyledText(lensImg.transform, "OpticTag", "AX-50  //  BALLISTIC OPTIC", 13, TextAlignmentOptions.Center, Palette.WithAlpha(Palette.MilBrass, 0.85f));
+            SetRect(_scopeLockText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-180f, 320f), new Vector2(180f, 346f));
+
+            _scopeRangeText = CreateStyledText(lensImg.transform, "RangeText", "RNG  ---.- M", 16, TextAlignmentOptions.MidlineLeft, Palette.MilBrass);
+            SetRect(_scopeRangeText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -260f), new Vector2(-120f, -234f));
+
+            _scopeZoomText = CreateStyledText(lensImg.transform, "ZoomText", "ZOOM  4.0X  [Z / SCROLL]", 12, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            SetRect(_scopeZoomText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -284f), new Vector2(-110f, -260f));
+
+            _scopeBreathText = CreateStyledText(lensImg.transform, "BreathText", "HOLD BREATH  [SHIFT]", 12, TextAlignmentOptions.MidlineRight, Palette.MilOliveBright);
+            SetRect(_scopeBreathText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(120f, -260f), new Vector2(340f, -236f));
+
+            var breathBg = CreatePanel(lensImg.transform, "BreathBg", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(190f, -276f), new Vector2(340f, -268f), Palette.WithAlpha(Palette.MilPanel, 0.90f));
+            breathBg.raycastTarget = false;
+            _scopeBreathFill = CreatePanel(breathBg.transform, "BreathFill", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.MilOliveBright);
+            _scopeBreathFill.type = Image.Type.Filled;
+            _scopeBreathFill.fillMethod = Image.FillMethod.Horizontal;
+            _scopeBreathFill.fillAmount = 1f;
+            _scopeBreathFill.raycastTarget = false;
+
+            _sniperScopeRoot.SetActive(false);
+        }
+
+        void UpdateSniperScopeOverlay()
+        {
+            if (_sniperScopeRoot == null) return;
+            var w = GameLoop.Instance?.Weapon;
+            float blend = (w != null && w.IsSniperActive) ? w.ScopeBlend : 0f;
+            float alpha = Mathf.Clamp01((blend - 0.55f) / 0.35f);
+
+            if (alpha <= 0.01f)
+            {
+                if (_sniperScopeRoot.activeSelf) _sniperScopeRoot.SetActive(false);
+                return;
+            }
+
+            if (!_sniperScopeRoot.activeSelf) _sniperScopeRoot.SetActive(true);
+            _sniperScopeGroup.alpha = alpha;
+
+            if (_hudCam == null || !_hudCam.isActiveAndEnabled) _hudCam = Camera.main;
+            if (_hudCam != null)
+            {
+                Ray ray = _hudCam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+                if (Physics.Raycast(ray, out var hit, 260f, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    _scopeRangeText.text = $"RNG  {hit.distance:000.0} M";
+                    var enemy = hit.collider.GetComponentInParent<EnemyTarget>();
+                    bool locked = enemy != null && enemy.IsAlive;
+                    _scopeLockText.text = locked ? $"TARGET LOCKED  //  {enemy.role.ToString().ToUpperInvariant()}" : "AX-50  //  BALLISTIC OPTIC";
+                    _scopeLockText.color = locked ? Palette.MilAlert : Palette.WithAlpha(Palette.MilBrass, 0.85f);
+                }
+                else
+                {
+                    _scopeRangeText.text = "RNG  ---.- M";
+                    _scopeLockText.text = "AX-50  //  BALLISTIC OPTIC";
+                    _scopeLockText.color = Palette.WithAlpha(Palette.MilBrass, 0.85f);
+                }
+            }
+
+            _scopeZoomText.text = $"ZOOM  {w.CurrentZoomFactor:0.0}X  [Z / SCROLL]";
+            _scopeBreathFill.fillAmount = w.BreathRemaining01;
+            if (w.IsHoldingBreath)
+            {
+                _scopeBreathText.text = "BREATH STEADY";
+                _scopeBreathText.color = Palette.MilBrass;
+                _scopeBreathFill.color = Palette.MilBrass;
+            }
+            else if (w.BreathRemaining01 < 0.25f)
+            {
+                _scopeBreathText.text = "RECOVERING BREATH";
+                _scopeBreathText.color = Palette.MilAlert;
+                _scopeBreathFill.color = Palette.MilAlert;
+            }
+            else
+            {
+                _scopeBreathText.text = "HOLD BREATH  [SHIFT]";
+                _scopeBreathText.color = Palette.MilOliveBright;
+                _scopeBreathFill.color = Palette.MilOliveBright;
+            }
+        }
+
+        void UpdateEnemyHealthBars()
+        {
+            if (_enemyBarsRoot == null || !_enemyBarsRoot.gameObject.activeInHierarchy)
+            {
+                VisibleEnemyBarCount = 0;
+                return;
+            }
+
+            if (_hudCam == null || !_hudCam.isActiveAndEnabled)
+                _hudCam = Camera.main;
+            if (_hudCam == null)
+            {
+                VisibleEnemyBarCount = 0;
+                return;
+            }
+
+            var loop = GameLoop.Instance;
+            if (loop == null) return;
+
+            _visibleEnemiesThisFrame.Clear();
+            Vector3 camPos = _hudCam.transform.position;
+            int visibleCount = 0;
+
+            foreach (var enemy in loop.ActiveEnemies)
+            {
+                if (enemy == null || !enemy.IsAlive) continue;
+
+                float maxDist = enemy.role == EnemyRole.Marksman ? 55f : 42f;
+                float dist = Vector3.Distance(camPos, enemy.CenterMassPosition);
+                if (dist > maxDist) continue;
+
+                Vector3 screenPos = _hudCam.WorldToScreenPoint(enemy.OverheadAnchorPosition);
+                if (screenPos.z <= 0.5f) continue;
+                if (screenPos.x < -60f || screenPos.x > Screen.width + 60f ||
+                    screenPos.y < -40f || screenPos.y > Screen.height + 40f)
+                    continue;
+
+                if (!HasBarLineOfSight(camPos, enemy))
+                    continue;
+
+                if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_enemyBarsRoot, screenPos, null, out Vector2 localPt))
+                    continue;
+
+                _visibleEnemiesThisFrame.Add(enemy);
+                var w = AcquireEnemyBarWidget(enemy);
+                if (!w.root.gameObject.activeSelf)
+                    w.root.gameObject.SetActive(true);
+
+                bool isHeavy = enemy.role == EnemyRole.Heavy;
+                w.root.sizeDelta = new Vector2(isHeavy ? 114f : 96f, 26f);
+                w.root.anchoredPosition = localPt;
+                float scale = Mathf.Lerp(1.04f, 0.72f, Mathf.Clamp01((dist - 6f) / 34f));
+                w.root.localScale = Vector3.one * scale;
+
+                float hpRatio = enemy.maxHealth > 0f ? Mathf.Clamp01(enemy.CurrentHealth / enemy.maxHealth) : 0f;
+                if (w.displayedTrailFill < hpRatio)
+                    w.displayedTrailFill = hpRatio;
+                else
+                    w.displayedTrailFill = Mathf.MoveTowards(w.displayedTrailFill, hpRatio, Time.unscaledDeltaTime * 0.85f);
+
+                w.hpFill.fillAmount = hpRatio;
+                w.trailFill.fillAmount = w.displayedTrailFill;
+
+                bool hitFlash = (Time.time - enemy.LastDamagedTime) < 0.10f;
+                w.hpFill.color = hitFlash ? Palette.MilSand : Palette.MilAlert;
+                w.frameBorder.color = isHeavy ? Palette.MilBrass : Palette.MilBorder;
+                w.roleText.text = enemy.role.ToString().ToUpperInvariant();
+                w.roleText.color = isHeavy ? Palette.MilBrass : Palette.MilSand;
+                w.alertPip.color = enemy.CurrentAlertLevel == AlertLevel.Combat
+                    ? Palette.MilAlert
+                    : (enemy.CurrentAlertLevel == AlertLevel.Suspicious ? Palette.MilBrass : Palette.MilMuted);
+
+                float baseAlpha = (hpRatio < 0.99f || enemy.CurrentAlertLevel == AlertLevel.Combat) ? 1.0f : 0.85f;
+                float distFade = dist > 34f ? Mathf.Clamp01(1f - (dist - 34f) / Mathf.Max(1f, maxDist - 34f)) : 1f;
+                w.group.alpha = baseAlpha * distFade;
+                visibleCount++;
+            }
+
+            VisibleEnemyBarCount = visibleCount;
+
+            // Hide bars not visible this frame and release dead/destroyed enemies back to pool
+            _staleEnemiesBuffer.Clear();
+            foreach (var kv in _activeBars)
+            {
+                var enemy = kv.Key;
+                var w = kv.Value;
+                if (enemy == null || !enemy.IsAlive)
+                {
+                    if (w.root != null) w.root.gameObject.SetActive(false);
+                    w.boundEnemy = null;
+                    _staleEnemiesBuffer.Add(enemy);
+                }
+                else if (!_visibleEnemiesThisFrame.Contains(enemy))
+                {
+                    if (w.root != null && w.root.gameObject.activeSelf)
+                        w.root.gameObject.SetActive(false);
+                }
+            }
+            for (int i = 0; i < _staleEnemiesBuffer.Count; i++)
+                _activeBars.Remove(_staleEnemiesBuffer[i]);
         }
 
         void TriggerScreenFlash(Color col, float maxAlpha, float duration)

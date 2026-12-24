@@ -483,7 +483,7 @@ AudioSource:
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
   m_audioClip: {fileID: 0}
-  m_Resource: {fileID: 0}
+  m_Resource: {fileID: 8300000, guid: f89dfe22d24b8ad4fa8a0f2a4369bb33, type: 3}
   m_PlayOnAwake: 0
   m_Volume: 1
   m_Pitch: 1
@@ -581,6 +581,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 43b6915b069f0844c9f3ca00d982e40d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Revoker.EnemyTarget
+  squadId: Citadel
   role: 0
   behavior: 1
   maxHealth: 80
@@ -649,10 +650,10 @@ CapsuleCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 2
-  m_Radius: 0.36
-  m_Height: 1.75
+  m_Radius: 0.44
+  m_Height: 1.85
   m_Direction: 1
-  m_Center: {x: 0, y: 0.875, z: 0}
+  m_Center: {x: 0, y: 0.925, z: 0}
 --- !u!1001 &47113712391857742
 PrefabInstance:
   m_ObjectHideFlags: 0

@@ -1,0 +1,62 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edeabd04f914e0f4d9805c44ffa584d7, type: 3}
+  m_Name: Weapon_06_Sniper
+  m_EditorClassIdentifier: Assembly-CSharp::Revoker.WeaponDefinition
+  weaponId: sniper
+  displayName: AX-50 MARKSMAN
+  silhouetteIcon: {fileID: 2715537343205948370, guid: 07983a6b7f5a843459d51e266dc0c348, type: 3}
+  gunPrefab: {fileID: 7713611942143236937, guid: f597b70f8cf4105448585072ebc23d59, type: 3}
+  additionalMeshesPrefab: {fileID: 0}
+  magazineChildName: 
+  armsController: {fileID: 9100000, guid: b57b66bd53055f54d996e12d09c349a8, type: 2}
+  gunController: {fileID: 0}
+  armsLocalOffset: {x: 0.08, y: -0.02, z: -0.04}
+  gunLocalOffset: {x: -0.18, y: 0.05, z: 0}
+  gunLocalEuler: {x: 0, y: 0, z: 0}
+  muzzleLocalOffset: {x: -0.72, y: 0.14, z: 0}
+  muzzleFlashScale: 0.32
+  fireMode: 0
+  damage: 135
+  critMultiplier: 2.5
+  pelletsPerShot: 1
+  fireInterval: 1.15
+  range: 240
+  muzzleVelocity: 520
+  bulletGravityScale: 0
+  hipSpreadDegrees: 3.6
+  adsSpreadDegrees: 0
+  projectileMesh: {fileID: -6199536081943327842, guid: fc1e173f89665984fa20fef18b3d49c5, type: 3}
+  shellMesh: {fileID: -3277667842099163362, guid: fc1e173f89665984fa20fef18b3d49c5, type: 3}
+  magazineSize: 5
+  startingReserve: 35
+  pickupAmmoAmount: 10
+  reloadDuration: 2.15
+  adsFov: 18
+  adsSpeed: 14
+  cameraRecoilPitch: 3.4
+  cameraRecoilYaw: 0.55
+  viewmodelRecoilKick: 0.045
+  fireClip: {fileID: 8300000, guid: 3634dc38c7c48d3469a491667b5b0b71, type: 3}
+  reloadClip: {fileID: 0}
+  audioPitch: 1.14
+  audioGain: 0.9
+  useScopeOverlay: 1
+  scopeZoomFov: 18
+  scopeAltZoomFov: 10
+  scopeSwayAmplitude: 0.14
+  scopeSensitivityMultiplier: 0.28
+  isMelee: 0
+  meleeRange: 2.6
+  meleeRadius: 0.52
+  backstabDamage: 160
+  moveSpeedMultiplier: 0.92

@@ -73,6 +73,8 @@ namespace Revoker
         float _yaw;
         float _pitch;
         float _cameraRoll;
+        float _scopeSwayYaw;
+        float _scopeSwayPitch;
         float _fovBonus;
         float _bobTimer;
         float _pivotBaseY;
@@ -208,9 +210,15 @@ namespace Revoker
                 }
 
                 Vector2 delta = mouse.delta.ReadValue();
-                float sens = GlobalSensitivity;
+                float sens = GlobalSensitivity * (weaponSystem != null ? weaponSystem.CurrentLookSensitivityMultiplier : 1f);
                 ApplyLookDelta(delta.x * sens, delta.y * sens);
             }
+        }
+
+        public void SetScopeSway(float yawDeg, float pitchDeg)
+        {
+            _scopeSwayYaw = yawDeg;
+            _scopeSwayPitch = pitchDeg;
         }
 
         public void ApplyLookDelta(float yawDelta, float pitchDelta)
@@ -219,7 +227,7 @@ namespace Revoker
             _pitch = Mathf.Clamp(_pitch - pitchDelta, minPitch, maxPitch);
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             if (cameraPivot != null)
-                cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, _cameraRoll);
+                cameraPivot.localRotation = Quaternion.Euler(_pitch + _scopeSwayPitch, _scopeSwayYaw, _cameraRoll);
         }
 
         public void SetLookAngles(float yaw, float pitch)
@@ -457,7 +465,7 @@ namespace Revoker
             _cameraRoll = Mathf.Lerp(_cameraRoll, targetRoll, dt * 10f);
 
             if (cameraPivot != null)
-                cameraPivot.localRotation = Quaternion.Euler(_pitch, 0f, _cameraRoll);
+                cameraPivot.localRotation = Quaternion.Euler(_pitch + _scopeSwayPitch, _scopeSwayYaw, _cameraRoll);
 
             float targetFovBonus = 0f;
             if (_isSliding) targetFovBonus = 7f;

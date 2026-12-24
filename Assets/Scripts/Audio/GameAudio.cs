@@ -66,6 +66,8 @@ namespace Revoker
         AudioClip _knifeCatchClip;
         AudioClip _medalStdClip;
         AudioClip _medalHighClip;
+        AudioClip _heartbeatClip;
+        AudioClip _boltCycleClip;
 
         const int SampleRate = 44100;
 
@@ -109,9 +111,15 @@ namespace Revoker
         }
 
         public void PlayShoot() => PlaySfx(_shootClip, 0.55f, Random.Range(0.94f, 1.06f));
-        public void PlayWeaponShot(float pitchScale, float gainScale) => PlaySfx(_shootClip, gainScale, pitchScale * Random.Range(0.95f, 1.05f));
+        public void PlayWeaponShot(float pitchScale, float gainScale) => PlayWeaponShot(null, pitchScale, gainScale);
+        public void PlayWeaponShot(AudioClip customClip, float pitchScale, float gainScale)
+        {
+            var clip = customClip != null ? customClip : _shootClip;
+            float jitter = customClip != null ? Random.Range(0.96f, 1.04f) : Random.Range(0.95f, 1.05f);
+            PlaySfx(clip, gainScale, pitchScale * jitter);
+        }
         public void PlayHit(bool critical) => PlaySfx(critical ? _critClip : _hitClip, critical ? 0.65f : 0.45f, Random.Range(0.96f, 1.04f));
-        public void PlayReload() => PlaySfx(_reloadClip, 0.5f, 1f);
+        public void PlayReload(AudioClip customClip = null) => PlaySfx(customClip != null ? customClip : _reloadClip, 0.5f, 1f);
         public void PlayEnemyDestroy() => PlaySfx(_destroyClip, 0.65f, Random.Range(0.92f, 1.08f));
         public void PlayPlayerHurt() => PlaySfx(_hurtClip, 0.7f, Random.Range(0.95f, 1.05f));
         public void PlayPickup() => PlaySfx(_pickupClip, 0.55f, Random.Range(0.92f, 1.08f));
@@ -128,6 +136,8 @@ namespace Revoker
         public void PlayKnifeSpin() => PlaySfx(_knifeSpinClip, 0.36f, Random.Range(0.96f, 1.12f));
         public void PlayKnifeCatch() => PlaySfx(_knifeCatchClip, 0.42f, Random.Range(0.92f, 1.06f));
         public void PlayMedalEarned(bool highTier) => PlaySfx(highTier ? _medalHighClip : _medalStdClip, highTier ? 0.65f : 0.52f, 1f);
+        public void PlayHeartbeat(float intensity) => PlaySfx(_heartbeatClip, Mathf.Clamp01(intensity) * 0.32f, 1f);
+        public void PlayBoltCycle() => PlaySfx(_boltCycleClip, 0.55f, Random.Range(0.96f, 1.04f));
 
         void PlaySfx(AudioClip clip, float baseVol, float pitch)
         {
@@ -160,6 +170,8 @@ namespace Revoker
             _knifeCatchClip = CreateToneEnvelope("SFX_KnifeCatch", 0.07f, 240f, 95f, 0.55f, true);
             _medalStdClip = CreateDoublePing("SFX_MedalStd", 0.22f, 784f, 1046.5f);
             _medalHighClip = CreateMilestoneClip();
+            _heartbeatClip = CreateToneEnvelope("SFX_Heartbeat", 0.16f, 58f, 38f, 0.72f, true);
+            _boltCycleClip = CreateReloadClip();
         }
 
         static void ApplyEdgeFade(float[] samples)
