@@ -9,19 +9,19 @@ namespace Revoker
     public class TitleBackdropOrbit : MonoBehaviour
     {
         public bool heroShowcaseMode = true;
-        public Vector3 focusPoint = new Vector3(0.4f, 2.09f, 1.8f);
-        public Vector3 heroLookOffset = new Vector3(-0.62f, 1.24f, 0f);
-        public float distance = 3.55f;
-        public float height = 1.44f;
-        public float swayAmplitude = 6.5f;
-        public float swaySpeed = 0.35f;
+        public Vector3 focusPoint = Vector3.zero;
+        public Vector3 heroLookOffset = new Vector3(0f, 1.12f, 0f);
+        public float distance = 3.65f;
+        public float height = 1.32f;
+        public float swayAmplitude = 2.2f;
+        public float swaySpeed = 0.28f;
         public float degreesPerSecond = 4.5f;
 
         float _angle;
 
         void Start()
         {
-            _angle = 195f;
+            _angle = 180f;
             ApplyPose();
         }
 
@@ -40,9 +40,11 @@ namespace Revoker
         {
             if (heroShowcaseMode)
             {
-                float sway = Mathf.Sin(Time.unscaledTime * swaySpeed) * swayAmplitude;
-                float rad = (186f + sway) * Mathf.Deg2Rad;
-                Vector3 camPos = focusPoint + new Vector3(Mathf.Sin(rad) * distance, height, Mathf.Cos(rad) * distance);
+                float t = Time.unscaledTime;
+                float sway = Mathf.Sin(t * swaySpeed) * swayAmplitude;
+                float breathY = Mathf.Sin(t * 0.45f) * 0.028f;
+                float rad = (180f + sway) * Mathf.Deg2Rad;
+                Vector3 camPos = focusPoint + new Vector3(Mathf.Sin(rad) * distance, height + breathY, Mathf.Cos(rad) * distance);
                 transform.position = camPos;
                 transform.LookAt(focusPoint + heroLookOffset);
             }
