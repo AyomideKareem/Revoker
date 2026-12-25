@@ -22,6 +22,7 @@ namespace Revoker
         static Sprite _solidSprite;
         static Sprite _vignetteSprite;
         static Sprite _scopeMaskSprite;
+        static Sprite _classicScopeMaskSprite;
 
         Canvas _canvas;
         GameObject _hudRoot;
@@ -62,12 +63,6 @@ namespace Revoker
         TextMeshProUGUI _lowHealthWarnText;
         float _lowHealthAlpha;
         float _heartbeatPhase;
-
-        // Bottom-Center REVOKER OVERDRIVE Gauge
-        Image _revokerBorder;
-        Image _revokerFill;
-        TextMeshProUGUI _revokerLabelText;
-        TextMeshProUGUI _revokerValueText;
 
         // Overhead Enemy Health Bars
         RectTransform _enemyBarsRoot;
@@ -131,14 +126,25 @@ namespace Revoker
         Coroutine _medalRoutine;
         public bool IsMedalBannerActive => _medalRoutine != null;
 
-        // Tactical Sniper Scope Overlay
+        // Tactical Sniper Scope Overlay (Warzone-style open-periphery machined housing)
         GameObject _sniperScopeRoot;
         CanvasGroup _sniperScopeGroup;
+        RectTransform _scopeHousingRt;
+        Vector2 _scopeParallaxOffset;
         TextMeshProUGUI _scopeRangeText;
         TextMeshProUGUI _scopeZoomText;
         TextMeshProUGUI _scopeBreathText;
         TextMeshProUGUI _scopeLockText;
         Image _scopeBreathFill;
+        // Classic Full-Mask Sniper Scope Overlay (for M200 Intervention)
+        GameObject _classicScopeRoot;
+        CanvasGroup _classicScopeGroup;
+        TextMeshProUGUI _classicRangeText;
+        TextMeshProUGUI _classicZoomText;
+        TextMeshProUGUI _classicBreathText;
+        TextMeshProUGUI _classicLockText;
+        Image _classicBreathFill;
+        TextMeshProUGUI _stanceText;
 
         float _targetHealthFill = 1f;
         Coroutine _healthTween;
@@ -177,12 +183,29 @@ namespace Revoker
             get
             {
                 if (_scopeMaskSprite == null)
-                    _scopeMaskSprite = CreateSniperScopeMaskSprite(512);
+                    _scopeMaskSprite = CreateSniperScopeMaskSprite(768);
                 return _scopeMaskSprite;
             }
         }
 
-        static Sprite CreateSniperScopeMaskSprite(int size)
+        static float SdCapsule2D(Vector2 p, Vector2 a, Vector2 b, float r)
+        {
+            Vector2 pa = p - a, ba = b - a;
+            float h = Mathf.Clamp01(Vector2.Dot(pa, ba) / Mathf.Max(0.0001f, Vector2.Dot(ba, ba)));
+            return (pa - ba * h).magnitude - r;
+        }
+
+        static Sprite ClassicScopeMaskSprite
+        {
+            get
+            {
+                if (_classicScopeMaskSprite == null)
+                    _classicScopeMaskSprite = CreateClassicScopeMaskSprite(512);
+                return _classicScopeMaskSprite;
+            }
+        }
+
+        static Sprite CreateClassicScopeMaskSprite(int size)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
             tex.wrapMode = TextureWrapMode.Clamp;
@@ -201,17 +224,13 @@ namespace Revoker
                 {
                     float nx = x * invHalf - 1f;
                     float r = Mathf.Sqrt(nx * nx + ny * ny);
-
                     Color c;
-                    if (r >= 0.915f)
-                    {
-                        c = matteBlack;
-                    }
+                    if (r >= 0.915f) c = matteBlack;
                     else if (r >= 0.870f)
                     {
                         float t = (r - 0.870f) / 0.045f;
-                        float rimHighlight = Mathf.Exp(-Mathf.Pow((t - 0.35f) / 0.22f, 2f));
-                        c = Color.Lerp(bezelDark, bezelRim, rimHighlight * 0.7f);
+                        float rim = Mathf.Exp(-Mathf.Pow((t - 0.35f) / 0.22f, 2f));
+                        c = Color.Lerp(bezelDark, bezelRim, rim * 0.7f);
                         c.a = 1f;
                     }
                     else
@@ -219,6 +238,79 @@ namespace Revoker
                         float vig = Mathf.SmoothStep(0.68f, 0.870f, r);
                         c = new Color(0.02f, 0.03f, 0.025f, vig * vig * 0.82f);
                     }
+                    pixels[y * size + x] = (Color32)c;
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
+        }
+
+        static Sprite CreateSniperScopeMaskSprite(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            var pixels = new Color32[size * size];
+
+            Color housingMatte = new Color(0.055f, 0.060f, 0.058f, 1f);
+            Color housingRim = new Color(0.24f, 0.26f, 0.25f, 1f);
+            Color housingInner = new Color(0.020f, 0.023f, 0.022f, 1f);
+
+            float invHalf = 2f / (size - 1);
+            Vector2 capA = new Vector2(0.46f, 0.86f);
+            Vector2 capB = new Vector2(0.86f, 0.36f);
+            Vector2 hingeCenter = new Vector2(0.66f, 0.56f);
+
+            for (int y = 0; y < size; y++)
+            {
+                float ny = y * invHalf - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = x * invHalf - 1f;
+                    Vector2 p = new Vector2(nx, ny);
+                    float r = p.magnitude;
+                    Color c = new Color(0f, 0f, 0f, 0f);
+
+                    // 1. Compact sculpted flipped-open dust cover & tubular hinge knuckle on upper-right
+                    float dCap = SdCapsule2D(p, capA, capB, 0.044f);
+                    float dHinge = (p - hingeCenter).magnitude - 0.062f;
+                    float dCover = Mathf.Min(dCap, dHinge);
+                    if (dCover < 0.012f && r >= 0.65f)
+                    {
+                        float aa = Mathf.Clamp01((0.012f - dCover) / 0.012f);
+                        float shade = Mathf.Clamp01((-dCover) / 0.048f);
+                        c = Color.Lerp(housingInner, housingRim, shade * 0.45f);
+                        c.a = aa;
+                    }
+
+                    // 2. Machined 6 o'clock scope-mount rail clamps connecting down to rifle & hands
+                    if (ny < -0.75f && Mathf.Abs(nx) < 0.16f)
+                    {
+                        float clampEdge = 0.16f - Mathf.Abs(nx);
+                        float slot = Mathf.Abs(nx) < 0.045f ? 0.30f : 1f;
+                        float aa = Mathf.Clamp01(clampEdge / 0.014f);
+                        c = Color.Lerp(housingInner, housingRim, 0.28f * slot);
+                        c.a = aa;
+                    }
+
+                    // 3. Sleek machined circular eyepiece housing ring (r = 0.655 .. 0.775)
+                    if (r >= 0.655f && r <= 0.785f)
+                    {
+                        float t = (r - 0.655f) / 0.130f;
+                        float ridge = Mathf.Sin(t * Mathf.PI * 4f) * 0.12f;
+                        float lightDir = Mathf.Clamp01((-nx * 0.55f + ny * 0.85f) * 0.5f + 0.5f);
+                        float edgeFade = r > 0.760f ? Mathf.Clamp01((0.785f - r) / 0.025f) : 1f;
+                        Color baseRing = Color.Lerp(housingInner, housingMatte, Mathf.SmoothStep(0f, 0.22f, t));
+                        c = Color.Lerp(baseRing, housingRim, Mathf.Clamp01(lightDir * 0.50f + ridge));
+                        c.a = edgeFade;
+                    }
+                    else if (r < 0.655f)
+                    {
+                        float vig = Mathf.SmoothStep(0.53f, 0.655f, r);
+                        c = new Color(0.03f, 0.045f, 0.055f, Mathf.Clamp01(0.035f + vig * vig * 0.72f));
+                    }
+
                     pixels[y * size + x] = (Color32)c;
                 }
             }
@@ -312,8 +404,10 @@ namespace Revoker
             if (_crosshairTicks != null && loop.Weapon != null)
             {
                 var w = loop.Weapon;
+                var p = loop.Player;
                 bool hideForScope = w.ScopeBlend > 0.45f;
-                float spread = (w.IsAiming ? 5f : (w.IsMeleeActive ? 7f : 12f)) + w.SpreadKick * 18f;
+                float moveExpand = (p != null && !p.IsInAccuracyDeadZone) ? p.MovementSpreadFactor * 7.5f : 0f;
+                float spread = (w.IsAiming ? 5f : (w.IsMeleeActive ? 7f : 10f)) + w.SpreadKick * 18f + moveExpand;
                 float alpha = hideForScope ? 0f : (w.IsAiming ? 0.35f : 0.90f);
                 _crosshairTicks[0].anchoredPosition = new Vector2(0f, spread);
                 _crosshairTicks[1].anchoredPosition = new Vector2(0f, -spread);
@@ -322,6 +416,14 @@ namespace Revoker
                 Color tickCol = Palette.WithAlpha(Palette.MilSand, alpha);
                 for (int i = 0; i < 4; i++)
                     _crosshairTicks[i].GetComponent<Image>().color = tickCol;
+            }
+
+            if (_stanceText != null && loop.Player != null)
+            {
+                var p = loop.Player;
+                string st = p.IsProne ? "PRONE" : (p.IsCrouching ? "CROUCH" : "STAND");
+                string lean = p.CurrentLean < -0.25f ? "  //  LEAN L" : (p.CurrentLean > 0.25f ? "  //  LEAN R" : "");
+                _stanceText.text = $"NIKTO  //  {st}{lean}";
             }
 
             if (_reloadBarObj != null && _reloadBarObj.activeSelf && loop.Weapon != null)
@@ -337,7 +439,6 @@ namespace Revoker
             UpdateLowHealthEffect();
             UpdateEnemyHealthBars();
             UpdateSniperScopeOverlay();
-            UpdateRevokerHud();
         }
 
         void UpdateCompassAndStuntHud()
@@ -521,8 +622,9 @@ namespace Revoker
             botLeft.raycastTarget = false;
             CreatePanel(botLeft.transform, "VitalsAccent", new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(5f, 0f), Palette.MilOliveBright).raycastTarget = false;
 
-            var callsign = CreateStyledText(botLeft.transform, "Callsign", "NIKTO  //  VITALS", 13, TextAlignmentOptions.MidlineLeft, Palette.MilMuted);
-            SetRect(callsign.rectTransform, new Vector2(0f, 0.62f), new Vector2(0.65f, 1f), new Vector2(18f, 0f), new Vector2(0f, -4f));
+            var callsign = CreateStyledText(botLeft.transform, "Callsign", "NIKTO  //  STAND", 13, TextAlignmentOptions.MidlineLeft, Palette.MilMuted);
+            SetRect(callsign.rectTransform, new Vector2(0f, 0.62f), new Vector2(0.72f, 1f), new Vector2(18f, 0f), new Vector2(0f, -4f));
+            _stanceText = callsign;
 
             _healthText = CreateStyledText(botLeft.transform, "HealthText", "100", 30, TextAlignmentOptions.MidlineRight, Palette.MilSand);
             SetRect(_healthText.rectTransform, new Vector2(0.55f, 0.42f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-18f, -2f));
@@ -655,34 +757,14 @@ namespace Revoker
             SetRect(_medalSubText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -142f), new Vector2(0f, -120f));
             medalGo.SetActive(false);
 
-            // Bottom-center Military Stunt Telemetry Pill (shifted above Revoker Overdrive gauge)
-            var stuntBg = CreatePanel(_hudRoot.transform, "StuntPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 92f), new Vector2(160f, 126f), Palette.WithAlpha(Palette.MilBgDark, 0.84f));
+            // Bottom-center Military Stunt Telemetry Pill
+            var stuntBg = CreatePanel(_hudRoot.transform, "StuntPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 44f), new Vector2(160f, 80f), Palette.WithAlpha(Palette.MilBgDark, 0.84f));
             stuntBg.raycastTarget = false;
             CreatePanel(stuntBg.transform, "StuntAccent", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 3f), Palette.MilOliveBright).raycastTarget = false;
             _stuntPill = stuntBg.gameObject;
             _stuntPillText = CreateStyledText(stuntBg.transform, "StuntText", "SLIDE  //  14.0 M/S", 15, TextAlignmentOptions.Center, Palette.MilBrass);
             SetRect(_stuntPillText.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             _stuntPill.SetActive(false);
-
-            // Bottom-center REVOKER OVERDRIVE Gauge
-            _revokerBorder = CreatePanel(_hudRoot.transform, "RevokerGaugeBorder", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-175f, 32f), new Vector2(175f, 82f), Palette.MilBorder);
-            _revokerBorder.raycastTarget = false;
-            var revInner = CreatePanel(_revokerBorder.transform, "RevokerGaugeBg", Vector2.zero, Vector2.one, new Vector2(1.5f, 1.5f), new Vector2(-1.5f, -1.5f), Palette.WithAlpha(Palette.MilBgDark, 0.88f));
-            revInner.raycastTarget = false;
-
-            _revokerLabelText = CreateStyledText(revInner.transform, "RevLbl", "REVOKER OVERDRIVE", 12, TextAlignmentOptions.MidlineLeft, Palette.MilMuted);
-            SetRect(_revokerLabelText.rectTransform, new Vector2(0f, 0.44f), new Vector2(0.75f, 1f), new Vector2(12f, 0f), Vector2.zero);
-
-            _revokerValueText = CreateStyledText(revInner.transform, "RevVal", "0%", 13, TextAlignmentOptions.MidlineRight, Palette.MilBrass);
-            SetRect(_revokerValueText.rectTransform, new Vector2(0.72f, 0.44f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-12f, 0f));
-
-            var revTrack = CreatePanel(revInner.transform, "RevTrack", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(12f, 8f), new Vector2(-12f, 18f), Palette.MilPanel);
-            revTrack.raycastTarget = false;
-            _revokerFill = CreatePanel(revTrack.transform, "RevFill", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.MilBrass);
-            _revokerFill.type = Image.Type.Filled;
-            _revokerFill.fillMethod = Image.FillMethod.Horizontal;
-            _revokerFill.fillAmount = 0f;
-            _revokerFill.raycastTarget = false;
         }
 
         // ============================================================
@@ -1168,6 +1250,8 @@ namespace Revoker
                     _enemyBarsRoot.gameObject.SetActive(false);
                 if (_sniperScopeRoot != null)
                     _sniperScopeRoot.SetActive(false);
+                if (_classicScopeRoot != null)
+                    _classicScopeRoot.SetActive(false);
                 VisibleEnemyBarCount = 0;
             }
             else if (_enemyBarsRoot != null)
@@ -1227,12 +1311,18 @@ namespace Revoker
         void RefreshWeaponSlots(WeaponSystem weapon)
         {
             if (_slotBgs == null || weapon == null) return;
+            int activeCount = Mathf.Min(weapon.LoadoutCount, _slotBgs.Length);
+            const float slotW = 58f;
+            const float slotGap = 5f;
             for (int i = 0; i < _slotBgs.Length; i++)
             {
                 var def = weapon.GetSlotDefinition(i);
-                bool valid = def != null;
+                bool valid = def != null && i < activeCount;
                 _slotBgs[i].gameObject.SetActive(valid);
                 if (!valid) continue;
+
+                float rightEdge = -36f - (activeCount - 1 - i) * (slotW + slotGap);
+                SetRect(_slotBgs[i].rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(rightEdge - slotW, 146f), new Vector2(rightEdge, 194f));
 
                 if (def.silhouetteIcon != null)
                 {
@@ -1490,53 +1580,6 @@ namespace Revoker
             }, Ease.OutCubic, true));
         }
 
-        public void ShowRevokerActivationBanner()
-        {
-            TriggerScreenFlash(new Color(1f, 0.45f, 0.14f, 1f), 0.32f, 0.35f);
-            ShowBannerToast("REVOKED  //  MYTHIC OVERDRIVE", new Color(1f, 0.65f, 0.22f, 1f));
-        }
-
-        void UpdateRevokerHud()
-        {
-            if (_revokerFill == null) return;
-            var ov = RevokerOverdrive.Instance;
-            if (ov == null) return;
-
-            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 7f);
-            if (ov.IsActive)
-            {
-                Color mythicCol = Color.Lerp(new Color(1f, 0.30f, 0.10f, 1f), new Color(1f, 0.72f, 0.20f, 1f), pulse);
-                _revokerFill.fillAmount = ov.ActiveNormalized;
-                _revokerFill.color = mythicCol;
-                _revokerBorder.color = mythicCol;
-                _revokerLabelText.text = "REVOKED  //  MYTHIC";
-                _revokerLabelText.color = mythicCol;
-                _revokerValueText.text = $"{ov.ActiveRemainingSeconds:0.0}S";
-                _revokerValueText.color = Palette.MilSand;
-            }
-            else if (ov.IsReady)
-            {
-                Color readyCol = Color.Lerp(Palette.MilBrass, Palette.MilSand, pulse);
-                _revokerFill.fillAmount = 1f;
-                _revokerFill.color = readyCol;
-                _revokerBorder.color = readyCol;
-                _revokerLabelText.text = "[X]  ACTIVATE REVOKED";
-                _revokerLabelText.color = readyCol;
-                _revokerValueText.text = "READY";
-                _revokerValueText.color = readyCol;
-            }
-            else
-            {
-                _revokerFill.fillAmount = ov.Charge01;
-                _revokerFill.color = Palette.MilBrass;
-                _revokerBorder.color = Palette.MilBorder;
-                _revokerLabelText.text = "REVOKER OVERDRIVE";
-                _revokerLabelText.color = Palette.MilMuted;
-                _revokerValueText.text = $"{Mathf.RoundToInt(ov.Charge01 * 100f)}%";
-                _revokerValueText.color = Palette.MilBrass;
-            }
-        }
-
         void UpdateLowHealthEffect()
         {
             if (_lowHealthVignette == null) return;
@@ -1710,60 +1753,83 @@ namespace Revoker
             _sniperScopeGroup.blocksRaycasts = false;
             _sniperScopeGroup.interactable = false;
 
-            Color matteBlack = new Color(0.016f, 0.022f, 0.018f, 1f);
-            // Widescreen matte black sidebars outside the central 1080x1080 square lens
-            CreatePanel(rootRt, "SideMaskL", new Vector2(0f, 0f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(-538f, 0f), matteBlack).raycastTarget = false;
-            CreatePanel(rootRt, "SideMaskR", new Vector2(0.5f, 0f), new Vector2(1f, 1f), new Vector2(538f, 0f), Vector2.zero, matteBlack).raycastTarget = false;
+            // Subtle open-periphery darkening (keeps peripheral vision visible outside scope ring like Warzone!)
+            var periph = CreatePanel(rootRt, "ScopePeriphTint", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.02f, 0.03f, 0.03f, 0.24f));
+            periph.raycastTarget = false;
 
-            // Central 1080x1080 circular optic aperture & anodized housing bezel
+            // Dynamic spring-damped physical scope housing (1160x1160 centered)
             var lensGo = new GameObject("ScopeLensMask");
             lensGo.transform.SetParent(rootRt, false);
             var lensImg = lensGo.AddComponent<Image>();
             lensImg.sprite = ScopeMaskSprite;
             lensImg.color = Color.white;
             lensImg.raycastTarget = false;
-            SetRect(lensImg.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-540f, -540f), new Vector2(540f, 540f));
+            _scopeHousingRt = lensImg.rectTransform;
+            SetRect(_scopeHousingRt, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-580f, -580f), new Vector2(580f, 580f));
 
-            // Razor-sharp Mil-Dot Duplex Crosshair Reticle
-            Color etched = new Color(0.04f, 0.05f, 0.04f, 0.92f);
-            // Full-span thin hairlines
-            CreatePanel(lensImg.transform, "HairH", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-470f, -0.75f), new Vector2(470f, 0.75f), etched).raycastTarget = false;
-            CreatePanel(lensImg.transform, "HairV", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.75f, -470f), new Vector2(0.75f, 470f), etched).raycastTarget = false;
+            // Razor-sharp Warzone Ballistic Duplex Reticle & Lower Trapezoidal Drop-Stadia Grid
+            Color etched = new Color(0.03f, 0.04f, 0.04f, 0.94f);
+            float lensRad = 376f;
+            CreatePanel(lensImg.transform, "HairH", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-lensRad, -0.75f), new Vector2(lensRad, 0.75f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "HairV", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.75f, -lensRad), new Vector2(0.75f, lensRad), etched).raycastTarget = false;
 
-            // Thick outer duplex posts (Left, Right, Bottom — classic CoD AX-50 / Intervention reticle)
-            CreatePanel(lensImg.transform, "PostL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-475f, -2.5f), new Vector2(-175f, 2.5f), etched).raycastTarget = false;
-            CreatePanel(lensImg.transform, "PostR", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(175f, -2.5f), new Vector2(475f, 2.5f), etched).raycastTarget = false;
-            CreatePanel(lensImg.transform, "PostB", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.5f, -475f), new Vector2(2.5f, -175f), etched).raycastTarget = false;
+            // Outer duplex posts (Left, Right, Bottom)
+            CreatePanel(lensImg.transform, "PostL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-lensRad, -2.5f), new Vector2(-132f, 2.5f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "PostR", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(132f, -2.5f), new Vector2(lensRad, 2.5f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "PostB", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.2f, -lensRad), new Vector2(2.2f, -118f), etched).raycastTarget = false;
 
-            // Mil-dot windage & elevation hash ticks
-            for (int m = 1; m <= 5; m++)
+            // Precision mil-dot ticks
+            for (int m = 1; m <= 4; m++)
             {
-                float d = m * 32f;
+                float d = m * 28f;
                 float halfH = (m % 2 == 0) ? 7f : 4.5f;
                 CreatePanel(lensImg.transform, $"MilL_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-d - 0.75f, -halfH), new Vector2(-d + 0.75f, halfH), etched).raycastTarget = false;
                 CreatePanel(lensImg.transform, $"MilR_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(d - 0.75f, -halfH), new Vector2(d + 0.75f, halfH), etched).raycastTarget = false;
                 CreatePanel(lensImg.transform, $"MilU_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-halfH, d - 0.75f), new Vector2(halfH, d + 0.75f), etched).raycastTarget = false;
-                float stadiaW = halfH + m * 2.5f;
-                CreatePanel(lensImg.transform, $"MilD_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-stadiaW, -d - 0.75f), new Vector2(stadiaW, -d + 0.75f), etched).raycastTarget = false;
+                if (m <= 3)
+                    CreatePanel(lensImg.transform, $"MilD_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-halfH, -d - 0.75f), new Vector2(halfH, -d + 0.75f), etched).raycastTarget = false;
             }
 
-            // Illuminated red ballistic center dot
+            // Warzone Lower Trapezoidal Ballistic Drop-Stadia Grid (clipped cleanly inside circular lens!)
+            CreatePanel(lensImg.transform, "StadiaBar1", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-285f, -120.75f), new Vector2(285f, -119.25f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "StadiaBar2", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-215f, -210.75f), new Vector2(215f, -209.25f), etched).raycastTarget = false;
+            var diagL = CreatePanel(lensImg.transform, "StadiaDiagL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.85f, -85f), new Vector2(0.85f, 85f), etched);
+            diagL.rectTransform.anchoredPosition = new Vector2(-218f, -195f);
+            diagL.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 28f);
+            diagL.raycastTarget = false;
+            var diagR = CreatePanel(lensImg.transform, "StadiaDiagR", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.85f, -85f), new Vector2(0.85f, 85f), etched);
+            diagR.rectTransform.anchoredPosition = new Vector2(218f, -195f);
+            diagR.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -28f);
+            diagR.raycastTarget = false;
+
+            // Illuminated red ballistic center dot (dead-center aim reference)
             CreatePanel(lensImg.transform, "CenterDot", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.2f, -2.2f), new Vector2(2.2f, 2.2f), Palette.MilAlert).raycastTarget = false;
 
-            // Digital Ballistic Optic Telemetry Readouts
-            _scopeLockText = CreateStyledText(lensImg.transform, "OpticTag", "AX-50  //  BALLISTIC OPTIC", 13, TextAlignmentOptions.Center, Palette.WithAlpha(Palette.MilBrass, 0.85f));
-            SetRect(_scopeLockText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-180f, 320f), new Vector2(180f, 346f));
+            // Subtle target lock / optic tag at top of lens
+            _scopeLockText = CreateStyledText(lensImg.transform, "OpticTag", "AX-50  //  OPTIC", 12, TextAlignmentOptions.Center, Palette.WithAlpha(Palette.MilSand, 0.75f));
+            SetRect(_scopeLockText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-160f, 308f), new Vector2(160f, 332f));
 
-            _scopeRangeText = CreateStyledText(lensImg.transform, "RangeText", "RNG  ---.- M", 16, TextAlignmentOptions.MidlineLeft, Palette.MilBrass);
-            SetRect(_scopeRangeText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -260f), new Vector2(-120f, -234f));
+            // Clean Warzone Keycap Prompts along the lower glass (matching reference!)
+            var keyZ = CreatePanel(lensImg.transform, "KeyZ", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-235f, -242f), new Vector2(-199f, -220f), Palette.MilSand);
+            keyZ.raycastTarget = false;
+            var keyZTxt = CreateStyledText(keyZ.transform, "T", "Z", 12, TextAlignmentOptions.Center, Palette.MilBgDark);
+            SetRect(keyZTxt.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            _scopeZoomText = CreateStyledText(lensImg.transform, "ZoomText", "ZOOM  4.0X  [Z / SCROLL]", 12, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
-            SetRect(_scopeZoomText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -284f), new Vector2(-110f, -260f));
+            _scopeZoomText = CreateStyledText(lensImg.transform, "ZoomText", "Change Zoom  (3.9x)", 13, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            SetRect(_scopeZoomText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-190f, -244f), new Vector2(-20f, -218f));
 
-            _scopeBreathText = CreateStyledText(lensImg.transform, "BreathText", "HOLD BREATH  [SHIFT]", 12, TextAlignmentOptions.MidlineRight, Palette.MilOliveBright);
-            SetRect(_scopeBreathText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(120f, -260f), new Vector2(340f, -236f));
+            _scopeRangeText = CreateStyledText(lensImg.transform, "RangeText", "RNG  ---.- M", 12, TextAlignmentOptions.MidlineLeft, Palette.MilBrass);
+            SetRect(_scopeRangeText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-235f, -268f), new Vector2(-40f, -246f));
 
-            var breathBg = CreatePanel(lensImg.transform, "BreathBg", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(190f, -276f), new Vector2(340f, -268f), Palette.WithAlpha(Palette.MilPanel, 0.90f));
+            var keyShift = CreatePanel(lensImg.transform, "KeyShift", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(48f, -242f), new Vector2(118f, -220f), Palette.MilSand);
+            keyShift.raycastTarget = false;
+            var keyShiftTxt = CreateStyledText(keyShift.transform, "T", "L SHIFT", 11, TextAlignmentOptions.Center, Palette.MilBgDark);
+            SetRect(keyShiftTxt.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            _scopeBreathText = CreateStyledText(lensImg.transform, "BreathText", "Hold Steady Aim", 13, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            SetRect(_scopeBreathText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(126f, -244f), new Vector2(285f, -218f));
+
+            var breathBg = CreatePanel(lensImg.transform, "BreathBg", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(48f, -262f), new Vector2(240f, -255f), Palette.WithAlpha(Palette.MilPanel, 0.85f));
             breathBg.raycastTarget = false;
             _scopeBreathFill = CreatePanel(breathBg.transform, "BreathFill", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.MilOliveBright);
             _scopeBreathFill.type = Image.Type.Filled;
@@ -1772,6 +1838,74 @@ namespace Revoker
             _scopeBreathFill.raycastTarget = false;
 
             _sniperScopeRoot.SetActive(false);
+
+            // Build Classic Full-Mask Scope Overlay (for M200 Intervention)
+            BuildClassicScopeOverlay(parent);
+        }
+
+        void BuildClassicScopeOverlay(Transform parent)
+        {
+            _classicScopeRoot = new GameObject("ClassicSniperScopeOverlay");
+            _classicScopeRoot.transform.SetParent(parent, false);
+            var rootRt = _classicScopeRoot.AddComponent<RectTransform>();
+            SetRect(rootRt, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _classicScopeGroup = _classicScopeRoot.AddComponent<CanvasGroup>();
+            _classicScopeGroup.alpha = 0f;
+            _classicScopeGroup.blocksRaycasts = false;
+            _classicScopeGroup.interactable = false;
+
+            Color matteBlack = new Color(0.016f, 0.022f, 0.018f, 1f);
+            CreatePanel(rootRt, "CSideMaskL", new Vector2(0f, 0f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(-538f, 0f), matteBlack).raycastTarget = false;
+            CreatePanel(rootRt, "CSideMaskR", new Vector2(0.5f, 0f), new Vector2(1f, 1f), new Vector2(538f, 0f), Vector2.zero, matteBlack).raycastTarget = false;
+
+            var lensGo = new GameObject("ClassicLensMask");
+            lensGo.transform.SetParent(rootRt, false);
+            var lensImg = lensGo.AddComponent<Image>();
+            lensImg.sprite = ClassicScopeMaskSprite;
+            lensImg.color = Color.white;
+            lensImg.raycastTarget = false;
+            SetRect(lensImg.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-540f, -540f), new Vector2(540f, 540f));
+
+            Color etched = new Color(0.04f, 0.05f, 0.04f, 0.92f);
+            CreatePanel(lensImg.transform, "CHairH", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-470f, -0.75f), new Vector2(470f, 0.75f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "CHairV", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-0.75f, -470f), new Vector2(0.75f, 470f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "CPostL", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-475f, -2.5f), new Vector2(-175f, 2.5f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "CPostR", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(175f, -2.5f), new Vector2(475f, 2.5f), etched).raycastTarget = false;
+            CreatePanel(lensImg.transform, "CPostB", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.5f, -475f), new Vector2(2.5f, -175f), etched).raycastTarget = false;
+
+            for (int m = 1; m <= 5; m++)
+            {
+                float d = m * 32f;
+                float halfH = (m % 2 == 0) ? 7f : 4.5f;
+                CreatePanel(lensImg.transform, $"CMilL_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-d - 0.75f, -halfH), new Vector2(-d + 0.75f, halfH), etched).raycastTarget = false;
+                CreatePanel(lensImg.transform, $"CMilR_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(d - 0.75f, -halfH), new Vector2(d + 0.75f, halfH), etched).raycastTarget = false;
+                CreatePanel(lensImg.transform, $"CMilU_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-halfH, d - 0.75f), new Vector2(halfH, d + 0.75f), etched).raycastTarget = false;
+                float stadiaW = halfH + m * 2.5f;
+                CreatePanel(lensImg.transform, $"CMilD_{m}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-stadiaW, -d - 0.75f), new Vector2(stadiaW, -d + 0.75f), etched).raycastTarget = false;
+            }
+            CreatePanel(lensImg.transform, "CCenterDot", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-2.2f, -2.2f), new Vector2(2.2f, 2.2f), Palette.MilAlert).raycastTarget = false;
+
+            _classicLockText = CreateStyledText(lensImg.transform, "COpticTag", "M200  //  BALLISTIC OPTIC", 13, TextAlignmentOptions.Center, Palette.WithAlpha(Palette.MilBrass, 0.85f));
+            SetRect(_classicLockText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-180f, 320f), new Vector2(180f, 346f));
+
+            _classicRangeText = CreateStyledText(lensImg.transform, "CRangeText", "RNG  ---.- M", 16, TextAlignmentOptions.MidlineLeft, Palette.MilBrass);
+            SetRect(_classicRangeText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -260f), new Vector2(-120f, -234f));
+
+            _classicZoomText = CreateStyledText(lensImg.transform, "CZoomText", "ZOOM  4.4X  [Z / SCROLL]", 12, TextAlignmentOptions.MidlineLeft, Palette.MilSand);
+            SetRect(_classicZoomText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -284f), new Vector2(-110f, -260f));
+
+            _classicBreathText = CreateStyledText(lensImg.transform, "CBreathText", "HOLD BREATH  [SHIFT]", 12, TextAlignmentOptions.MidlineRight, Palette.MilOliveBright);
+            SetRect(_classicBreathText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(120f, -260f), new Vector2(340f, -236f));
+
+            var cBreathBg = CreatePanel(lensImg.transform, "CBreathBg", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(190f, -276f), new Vector2(340f, -268f), Palette.WithAlpha(Palette.MilPanel, 0.90f));
+            cBreathBg.raycastTarget = false;
+            _classicBreathFill = CreatePanel(cBreathBg.transform, "CBreathFill", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.MilOliveBright);
+            _classicBreathFill.type = Image.Type.Filled;
+            _classicBreathFill.fillMethod = Image.FillMethod.Horizontal;
+            _classicBreathFill.fillAmount = 1f;
+            _classicBreathFill.raycastTarget = false;
+
+            _classicScopeRoot.SetActive(false);
         }
 
         void UpdateSniperScopeOverlay()
@@ -1784,11 +1918,26 @@ namespace Revoker
             if (alpha <= 0.01f)
             {
                 if (_sniperScopeRoot.activeSelf) _sniperScopeRoot.SetActive(false);
+                if (_classicScopeRoot != null && _classicScopeRoot.activeSelf) _classicScopeRoot.SetActive(false);
                 return;
             }
 
-            if (!_sniperScopeRoot.activeSelf) _sniperScopeRoot.SetActive(true);
-            _sniperScopeGroup.alpha = alpha;
+            bool useClassic = w.ActiveScopeStyle == SniperScopeStyle.ClassicFullMask;
+            if (_sniperScopeRoot.activeSelf != !useClassic) _sniperScopeRoot.SetActive(!useClassic);
+            if (_classicScopeRoot != null && _classicScopeRoot.activeSelf != useClassic) _classicScopeRoot.SetActive(useClassic);
+
+            var activeGroup = useClassic ? _classicScopeGroup : _sniperScopeGroup;
+            if (activeGroup != null) activeGroup.alpha = alpha;
+
+            if (!useClassic && _scopeHousingRt != null)
+                _scopeHousingRt.anchoredPosition = Vector2.zero;
+
+            var rngTxt = useClassic ? _classicRangeText : _scopeRangeText;
+            var lockTxt = useClassic ? _classicLockText : _scopeLockText;
+            var zoomTxt = useClassic ? _classicZoomText : _scopeZoomText;
+            var breathTxt = useClassic ? _classicBreathText : _scopeBreathText;
+            var breathFill = useClassic ? _classicBreathFill : _scopeBreathFill;
+            string defaultTag = useClassic ? "M200  //  BALLISTIC OPTIC" : "AX-50  //  OPTIC";
 
             if (_hudCam == null || !_hudCam.isActiveAndEnabled) _hudCam = Camera.main;
             if (_hudCam != null)
@@ -1796,39 +1945,41 @@ namespace Revoker
                 Ray ray = _hudCam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
                 if (Physics.Raycast(ray, out var hit, 260f, ~0, QueryTriggerInteraction.Ignore))
                 {
-                    _scopeRangeText.text = $"RNG  {hit.distance:000.0} M";
+                    rngTxt.text = $"RNG  {hit.distance:000.0} M";
                     var enemy = hit.collider.GetComponentInParent<EnemyTarget>();
                     bool locked = enemy != null && enemy.IsAlive;
-                    _scopeLockText.text = locked ? $"TARGET LOCKED  //  {enemy.role.ToString().ToUpperInvariant()}" : "AX-50  //  BALLISTIC OPTIC";
-                    _scopeLockText.color = locked ? Palette.MilAlert : Palette.WithAlpha(Palette.MilBrass, 0.85f);
+                    lockTxt.text = locked ? $"TARGET LOCKED  //  {enemy.role.ToString().ToUpperInvariant()}" : defaultTag;
+                    lockTxt.color = locked ? Palette.MilAlert : Palette.WithAlpha(useClassic ? Palette.MilBrass : Palette.MilSand, 0.80f);
                 }
                 else
                 {
-                    _scopeRangeText.text = "RNG  ---.- M";
-                    _scopeLockText.text = "AX-50  //  BALLISTIC OPTIC";
-                    _scopeLockText.color = Palette.WithAlpha(Palette.MilBrass, 0.85f);
+                    rngTxt.text = "RNG  ---.- M";
+                    lockTxt.text = defaultTag;
+                    lockTxt.color = Palette.WithAlpha(useClassic ? Palette.MilBrass : Palette.MilSand, 0.80f);
                 }
             }
 
-            _scopeZoomText.text = $"ZOOM  {w.CurrentZoomFactor:0.0}X  [Z / SCROLL]";
-            _scopeBreathFill.fillAmount = w.BreathRemaining01;
+            zoomTxt.text = useClassic
+                ? $"ZOOM  {w.CurrentZoomFactor:0.0}X  [Z / SCROLL]"
+                : $"Change Zoom  ({w.CurrentZoomFactor:0.0}x)";
+            breathFill.fillAmount = w.BreathRemaining01;
             if (w.IsHoldingBreath)
             {
-                _scopeBreathText.text = "BREATH STEADY";
-                _scopeBreathText.color = Palette.MilBrass;
-                _scopeBreathFill.color = Palette.MilBrass;
+                breathTxt.text = useClassic ? "BREATH STEADY" : "Steady Aim Active";
+                breathTxt.color = Palette.MilBrass;
+                breathFill.color = Palette.MilBrass;
             }
             else if (w.BreathRemaining01 < 0.25f)
             {
-                _scopeBreathText.text = "RECOVERING BREATH";
-                _scopeBreathText.color = Palette.MilAlert;
-                _scopeBreathFill.color = Palette.MilAlert;
+                breathTxt.text = useClassic ? "RECOVERING BREATH" : "Recovering Breath";
+                breathTxt.color = Palette.MilAlert;
+                breathFill.color = Palette.MilAlert;
             }
             else
             {
-                _scopeBreathText.text = "HOLD BREATH  [SHIFT]";
-                _scopeBreathText.color = Palette.MilOliveBright;
-                _scopeBreathFill.color = Palette.MilOliveBright;
+                breathTxt.text = useClassic ? "HOLD BREATH  [SHIFT]" : "Hold Steady Aim";
+                breathTxt.color = useClassic ? Palette.MilOliveBright : Palette.MilSand;
+                breathFill.color = Palette.MilOliveBright;
             }
         }
 

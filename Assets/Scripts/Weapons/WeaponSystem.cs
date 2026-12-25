@@ -75,7 +75,9 @@ namespace Revoker
         float _breathRemaining = 4f;
         const float MaxBreathSeconds = 4f;
         bool _forcedScope;
-        bool _wasScopedHidden;
+        bool _wasClassicHidden;
+        float _defaultNearClip = 0.05f;
+        bool _capturedNearClip;
 
         static readonly Vector3 KnifeGripLocalPos = new Vector3(0.00f, -0.04f, -0.02f);
         static readonly Quaternion KnifeGripLocalRot = Quaternion.Euler(0f, -35f, 18f);
@@ -94,6 +96,7 @@ namespace Revoker
         public bool IsKnifeIdleTricking => _isKnifeIdleTricking;
         public float ActiveMoveSpeedMultiplier => _active?.def != null ? _active.def.moveSpeedMultiplier : 1f;
         public bool IsSniperActive => _active?.def != null && _active.def.useScopeOverlay;
+        public SniperScopeStyle ActiveScopeStyle => _active?.def != null ? _active.def.scopeStyle : SniperScopeStyle.WarzoneOpenHousing;
         public float ScopeBlend => _scopeBlend;
         public bool IsScopedIn => IsSniperActive && _scopeBlend > 0.72f;
         public bool IsHighZoom => _isHighZoom;
@@ -181,13 +184,6 @@ namespace Revoker
                 int idx = Mathf.Clamp(startingSlotIndex, 0, _rigs.Count - 1);
                 EquipImmediate(idx);
             }
-        }
-
-        public void RefillActiveMagInstant()
-        {
-            if (_active == null || _active.def.isMelee) return;
-            _active.currentAmmo = _active.def.magazineSize;
-            AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, _isReloading);
         }
 
         void Update()
@@ -445,7 +441,7 @@ namespace Revoker
                 else if (kb.digit5Key.wasPressedThisFrame) SwitchTo(4);
                 else if (kb.digit6Key.wasPressedThisFrame) SwitchTo(5);
                 else if (kb.fKey.wasPressedThisFrame) TryQuickMelee();
-                else if (kb.qKey.wasPressedThisFrame && _rigs.Count > 1)
+                else if (kb.tabKey.wasPressedThisFrame && _rigs.Count > 1)
                     SwitchTo(_previousIndex != _activeIndex ? _previousIndex : (_activeIndex + 1) % _rigs.Count);
             }
 
@@ -487,8 +483,9 @@ namespace Revoker
             _isHighZoom = false;
             _isHoldingBreath = false;
             _forcedScope = false;
-            _wasScopedHidden = false;
+            _wasClassicHidden = false;
             player?.SetScopeSway(0f, 0f);
+            if (_active?.root != null) _active.root.transform.localScale = Vector3.one;
             _spreadKick = 0f;
             _recoilOffset = Vector3.zero;
             if (_active?.muzzleFlash != null) _active.muzzleFlash.gameObject.SetActive(false);
@@ -532,7 +529,8 @@ namespace Revoker
         void ApplyViewVisibility(RuntimeWeapon rig)
         {
             if (rig?.root == null) return;
-            bool show = _firstPersonVisible && !IsScopedIn;
+            bool hideForClassic = IsScopedIn && ActiveScopeStyle == SniperScopeStyle.ClassicFullMask;
+            bool show = _firstPersonVisible && !hideForClassic;
             foreach (var r in rig.root.GetComponentsInChildren<Renderer>(true))
                 r.enabled = show;
         }
@@ -592,13 +590,7 @@ namespace Revoker
                 return false;
             }
 
-            var ov = RevokerOverdrive.Instance;
-            float dmgMul = ov != null ? ov.DamageMultiplier : 1f;
-            float rofMul = ov != null ? ov.FireIntervalMultiplier : 1f;
-            float recMul = ov != null ? ov.RecoilMultiplier : 1f;
-            bool isRevoked = ov != null && ov.IsActive;
-
-            _nextFireTime = Time.time + def.fireInterval * rofMul;
+            _nextFireTime = Time.time + def.fireInterval;
             _active.currentAmmo--;
             AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, _isReloading);
 
@@ -612,15 +604,15 @@ namespace Revoker
                     ? _active.muzzlePoint.position
                     : (player?.bodyController?.GetWorldMuzzlePosition() ?? (origin + forward * 0.6f)));
 
+            float moveSpread = player != null ? player.MovementSpreadFactor : 0f;
             float spreadDeg = IsScopedIn
                 ? 0f
                 : (_isAiming
-                    ? (def.adsSpreadDegrees + _spreadKick * 0.25f)
-                    : (def.hipSpreadDegrees + _spreadKick * 1.1f));
+                    ? (def.adsSpreadDegrees + _spreadKick * 0.25f + moveSpread * 0.35f)
+                    : (def.hipSpreadDegrees + _spreadKick * 1.1f + moveSpread * 1.1f));
 
             SquadCoordinator.Instance?.NotifyGunshot(origin, 26f);
 
-            Color tracerCol = isRevoked ? new Color(1.0f, 0.30f, 0.12f, 1f) : Palette.PickupAmmo;
             for (int p = 0; p < Mathf.Max(1, def.pelletsPerShot); p++)
             {
                 Vector3 dir = ApplySpread(forward, spreadDeg);
@@ -630,30 +622,29 @@ namespace Revoker
                     dir,
                     def.muzzleVelocity,
                     def.bulletGravityScale,
-                    def.damage * dmgMul,
+                    def.damage,
                     def.critMultiplier,
                     true,
                     def.projectileMesh,
-                    tracerCol);
+                    Palette.PickupAmmo);
             }
 
             // Now apply audio, recoil kick, spread bloom, muzzle flash, and animations AFTER shot leaves barrel
-            GameAudio.Instance?.PlayWeaponShot(def.fireClip, def.audioPitch * (isRevoked ? 1.06f : 1f), def.audioGain);
+            GameAudio.Instance?.PlayWeaponShot(def.fireClip, def.audioPitch, def.audioGain);
             if (def.useScopeOverlay)
                 StartCoroutine(DelayedBoltCycleCoroutine());
-            _recoilOffset += new Vector3(0f, 0.004f, -def.viewmodelRecoilKick * recMul);
+            float stanceRec = player != null ? player.StanceRecoilMultiplier : 1f;
+            _recoilOffset += new Vector3(0f, 0.004f, -def.viewmodelRecoilKick * stanceRec);
             _spreadKick = Mathf.Min(1f, _spreadKick + (def.fireMode == FireMode.FullAuto ? 0.25f : 0.55f));
 
             if (player != null)
             {
-                float adsFactor = (_isAiming ? 0.65f : 1f) * recMul;
+                float adsFactor = (_isAiming ? 0.65f : 1f) * stanceRec;
                 float yawKick = UnityEngine.Random.Range(-def.cameraRecoilYaw, def.cameraRecoilYaw) * adsFactor;
                 player.AddRecoilKick(yawKick, def.cameraRecoilPitch * adsFactor);
                 player.bodyController?.TriggerFire();
             }
 
-            if (_active.muzzleLight != null)
-                _active.muzzleLight.color = isRevoked ? new Color(1f, 0.35f, 0.12f) : new Color(1f, 0.78f, 0.42f);
             TriggerMuzzleFlash();
             _active.armsAnimator?.SetTrigger("Fire");
             _active.gunAnimator?.SetTrigger("Fire");
@@ -1060,7 +1051,7 @@ namespace Revoker
 
         void TriggerMuzzleFlash()
         {
-            if (_active?.muzzleFlash == null || !_firstPersonVisible) return;
+            if (_active?.muzzleFlash == null || !_firstPersonVisible || IsScopedIn) return;
             _active.muzzleFlash.gameObject.SetActive(true);
             _active.muzzleFlash.localRotation = Quaternion.Euler(0f, 0f, UnityEngine.Random.Range(0f, 360f));
             _active.muzzleFlash.localScale = Vector3.one * UnityEngine.Random.Range(0.95f, 1.35f);
@@ -1080,10 +1071,10 @@ namespace Revoker
             float targetBlend = (IsSniperActive && _isAiming) ? 1f : 0f;
             _scopeBlend = Mathf.MoveTowards(_scopeBlend, targetBlend, dt * 6.5f);
 
-            bool shouldHide = IsScopedIn;
-            if (shouldHide != _wasScopedHidden)
+            bool shouldHideClassic = IsScopedIn && ActiveScopeStyle == SniperScopeStyle.ClassicFullMask;
+            if (shouldHideClassic != _wasClassicHidden)
             {
-                _wasScopedHidden = shouldHide;
+                _wasClassicHidden = shouldHideClassic;
                 if (_active != null) ApplyViewVisibility(_active);
             }
 
@@ -1102,7 +1093,8 @@ namespace Revoker
                     _breathRemaining = Mathf.Min(MaxBreathSeconds, _breathRemaining + dt * 0.75f);
                 }
 
-                float amp = _isHoldingBreath ? 0f : _active.def.scopeSwayAmplitude;
+                float swayMul = player != null ? player.StanceSwayMultiplier : 1f;
+                float amp = _isHoldingBreath ? 0f : _active.def.scopeSwayAmplitude * swayMul;
                 float t = Time.time;
                 float swayYaw = Mathf.Sin(t * 1.45f) * amp;
                 float swayPitch = Mathf.Sin(t * 2.90f + 0.6f) * amp * 0.75f;
@@ -1158,7 +1150,29 @@ namespace Revoker
             }
 
             Transform rigT = _active.root.transform;
-            rigT.localPosition = Vector3.Lerp(rigT.localPosition, sway + bob + _recoilOffset, Time.deltaTime * 18f);
+            var cam = Camera.main;
+            if (cam != null && !_capturedNearClip)
+            {
+                _defaultNearClip = cam.nearClipPlane;
+                _capturedNearClip = true;
+            }
+
+            if (IsSniperActive && ActiveScopeStyle == SniperScopeStyle.WarzoneOpenHousing && _scopeBlend > 0.01f && cam != null)
+            {
+                cam.nearClipPlane = 0.02f;
+                float tanRatio = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Tan(baseFov * 0.5f * Mathf.Deg2Rad);
+                float fovScale = Mathf.Lerp(1f, tanRatio, _scopeBlend);
+                Vector3 scopedHoldOffset = new Vector3(-0.08f, -0.045f, 0.03f) * _scopeBlend;
+                rigT.localScale = Vector3.one * fovScale;
+                rigT.localPosition = Vector3.Lerp(rigT.localPosition, (sway + bob + _recoilOffset + scopedHoldOffset) * fovScale, Time.deltaTime * 22f);
+            }
+            else
+            {
+                if (cam != null && _capturedNearClip && Mathf.Abs(cam.nearClipPlane - _defaultNearClip) > 0.001f)
+                    cam.nearClipPlane = _defaultNearClip;
+                rigT.localScale = Vector3.one;
+                rigT.localPosition = Vector3.Lerp(rigT.localPosition, sway + bob + _recoilOffset, Time.deltaTime * 18f);
+            }
         }
 
         static Vector3 ApplySpread(Vector3 dir, float spreadDegrees)

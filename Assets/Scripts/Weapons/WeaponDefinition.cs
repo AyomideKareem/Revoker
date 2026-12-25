@@ -8,6 +8,12 @@ namespace Revoker
         FullAuto
     }
 
+    public enum SniperScopeStyle
+    {
+        WarzoneOpenHousing,
+        ClassicFullMask
+    }
+
     /// <summary>
     /// Data-driven definition for a weapon in the player's arsenal.
     /// </summary>
@@ -66,6 +72,7 @@ namespace Revoker
 
         [Header("Sniper Scope")]
         public bool useScopeOverlay;
+        public SniperScopeStyle scopeStyle = SniperScopeStyle.WarzoneOpenHousing;
         public float scopeZoomFov = 18f;
         public float scopeAltZoomFov = 10f;
         public float scopeSwayAmplitude = 0.28f;

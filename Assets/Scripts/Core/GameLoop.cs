@@ -48,7 +48,6 @@ namespace Revoker
             VfxPool.EnsureExists();
             SquadCoordinator.EnsureExists();
             MedalSystem.EnsureExists();
-            RevokerOverdrive.EnsureExists();
             Player = FindAnyObjectByType<FPSController>();
             Weapon = FindAnyObjectByType<WeaponSystem>();
             foreach (var enemy in FindObjectsByType<EnemyTarget>())
@@ -117,9 +116,6 @@ namespace Revoker
 
             if (ctx.HasValue && MedalSystem.Instance != null)
                 MedalSystem.Instance.EvaluateKill(ctx.Value);
-
-            bool highVal = ctx.HasValue && (ctx.Value.isHeadshot || ctx.Value.isStealthBackstab || ctx.Value.targetRole == EnemyRole.Heavy);
-            RevokerOverdrive.Instance?.AddKillCharge(highVal);
 
             if (State == RunState.Running && _enemies.Count == 0)
                 Win();

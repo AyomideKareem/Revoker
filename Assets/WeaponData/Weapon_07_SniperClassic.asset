@@ -1,0 +1,63 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edeabd04f914e0f4d9805c44ffa584d7, type: 3}
+  m_Name: Weapon_07_SniperClassic
+  m_EditorClassIdentifier: Assembly-CSharp::Revoker.WeaponDefinition
+  weaponId: sniper_classic
+  displayName: M200 INTERVENTION
+  silhouetteIcon: {fileID: -65204689963059385, guid: cd769f32903fba04687d0e294275bfbe, type: 3}
+  gunPrefab: {fileID: 6800486474668517826, guid: 442a159f6a5f0a047b9b806ae269700d, type: 3}
+  additionalMeshesPrefab: {fileID: 0}
+  magazineChildName: 
+  armsController: {fileID: 9100000, guid: b57b66bd53055f54d996e12d09c349a8, type: 2}
+  gunController: {fileID: 0}
+  armsLocalOffset: {x: 0.08, y: -0.02, z: -0.04}
+  gunLocalOffset: {x: -0.1, y: 0.04, z: 0}
+  gunLocalEuler: {x: 0, y: 0, z: 0}
+  muzzleLocalOffset: {x: -0.74, y: 0.14, z: 0}
+  muzzleFlashScale: 0.34
+  fireMode: 0
+  damage: 145
+  critMultiplier: 2.6
+  pelletsPerShot: 1
+  fireInterval: 1.25
+  range: 260
+  muzzleVelocity: 560
+  bulletGravityScale: 0
+  hipSpreadDegrees: 3.8
+  adsSpreadDegrees: 0
+  projectileMesh: {fileID: -6199536081943327842, guid: fc1e173f89665984fa20fef18b3d49c5, type: 3}
+  shellMesh: {fileID: -3277667842099163362, guid: fc1e173f89665984fa20fef18b3d49c5, type: 3}
+  magazineSize: 5
+  startingReserve: 40
+  pickupAmmoAmount: 10
+  reloadDuration: 2.25
+  adsFov: 16
+  adsSpeed: 14
+  cameraRecoilPitch: 3.6
+  cameraRecoilYaw: 0.55
+  viewmodelRecoilKick: 0.048
+  fireClip: {fileID: 8300000, guid: 3634dc38c7c48d3469a491667b5b0b71, type: 3}
+  reloadClip: {fileID: 0}
+  audioPitch: 1.04
+  audioGain: 0.92
+  useScopeOverlay: 1
+  scopeStyle: 1
+  scopeZoomFov: 16
+  scopeAltZoomFov: 9
+  scopeSwayAmplitude: 0.14
+  scopeSensitivityMultiplier: 0.26
+  isMelee: 0
+  meleeRange: 2.6
+  meleeRadius: 0.52
+  backstabDamage: 160
+  moveSpeedMultiplier: 0.9

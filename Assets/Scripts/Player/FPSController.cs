@@ -4,9 +4,17 @@ using UnityEngine.InputSystem;
 
 namespace Revoker
 {
+    public enum PlayerStance
+    {
+        Standing,
+        Crouching,
+        Prone
+    }
+
     /// <summary>
-    /// Grounded Call of Duty style first-person controller with Tactical Sprint,
-    /// Momentum Slide, Crouch, Jump (with Coyote Time & Jump Buffer), Ledge Vault, and 1P/3P toggle.
+    /// Grounded Call of Duty / tactical FPS controller with snappy Strafing & Direction Changes,
+    /// Counter-Strafing & Accuracy Dead Zones, Q/E Wall-Clamped Leaning & Angle Slicing,
+    /// Sliding & MW2019 Slide-Canceling, Variable-Height Jumping, 2-Tier Vaulting/Mantling, and Prone.
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public class FPSController : MonoBehaviour
@@ -15,10 +23,20 @@ namespace Revoker
         public float walkSpeed = 7.4f;
         public float sprintSpeed = 10.6f;
         public float crouchSpeed = 4.4f;
+        public float proneSpeed = 2.15f;
+        public float adsSpeedMultiplier = 0.62f;
         public float jumpHeight = 1.6f;
         public float gravity = -24f;
-        public float groundAccel = 22f;
-        public float airAccel = 8f;
+        public float groundAccel = 34f;
+        public float groundDecel = 26f;
+        public float directionChangeAccel = 52f;
+        public float airAccel = 12f;
+        public float deadZoneSpeed = 0.85f;
+
+        [Header("Leaning & Peeking")]
+        public float leanOffset = 0.44f;
+        public float leanRollDegrees = 11.5f;
+        public float leanSpeed = 14f;
 
         [Header("Tactical Slide")]
         public float slideStartSpeed = 14.8f;
@@ -62,6 +80,15 @@ namespace Revoker
         public bool IsSliding => _isSliding;
         public bool IsRecentlySliding => _isSliding || (Time.time - _lastSlideEndTime) < 0.85f;
         public bool IsCrouching => _isCrouching;
+        public PlayerStance Stance => _stance;
+        public bool IsProne => _stance == PlayerStance.Prone;
+        public bool IsCounterStrafed => _counterStrafeTimer > 0f;
+        public bool IsInAccuracyDeadZone => IsGrounded && (_horizontalVel.magnitude <= deadZoneSpeed || _counterStrafeTimer > 0f);
+        public float MovementSpreadFactor => IsInAccuracyDeadZone ? 0f : (!IsGrounded ? 1.8f : (IsProne || _isCrouching ? 0.25f : 1.0f));
+        public float StanceRecoilMultiplier => IsProne ? 0.60f : (_isCrouching ? 0.82f : 1f);
+        public float StanceSwayMultiplier => IsProne ? 0.35f : (_isCrouching ? 0.72f : 1f);
+        public float CurrentLean => _leanCurrent;
+        public Vector2 LastLookDelta { get; private set; }
         public string ActiveStuntLabel => _stuntBadgeTimer > 0f ? _stuntLabel : (_isSliding ? "SLIDE" : "");
 
         public event Action<float, float> HealthChanged;
@@ -87,17 +114,26 @@ namespace Revoker
         float _coyoteTimer;
         float _jumpBufferTimer;
 
-        // Slide / Crouch state
+        // Slide / Crouch / Prone / Lean state
         bool _isSliding;
         bool _isCrouching;
+        PlayerStance _stance = PlayerStance.Standing;
         float _slideTimer;
         float _lastSlideEndTime = -99f;
         Vector3 _slideDir;
         float _standingHeight = 1.8f;
+        float _counterStrafeTimer;
+        float _lastCounterStrafeBadgeTime = -99f;
+        float _leanCurrent;
+        float _leanTarget;
+        float _strafeBankInput;
+        bool _hasVerificationOverride;
+        float _verifyLean;
 
         // Vault / Mantle state
         bool _isVaulting;
         float _vaultTimer;
+        float _vaultDuration = 0.22f;
         Vector3 _vaultStart;
         Vector3 _vaultTarget;
 
@@ -210,8 +246,13 @@ namespace Revoker
                 }
 
                 Vector2 delta = mouse.delta.ReadValue();
+                LastLookDelta = delta;
                 float sens = GlobalSensitivity * (weaponSystem != null ? weaponSystem.CurrentLookSensitivityMultiplier : 1f);
                 ApplyLookDelta(delta.x * sens, delta.y * sens);
+            }
+            else
+            {
+                LastLookDelta = Vector2.zero;
             }
         }
 
@@ -263,10 +304,21 @@ namespace Revoker
             _stuntBadgeTimer = duration;
         }
 
+        public void SetVerificationStance(PlayerStance stance, float lean)
+        {
+            _hasVerificationOverride = true;
+            _stance = stance;
+            _isCrouching = stance == PlayerStance.Crouching;
+            _verifyLean = Mathf.Clamp(lean, -1f, 1f);
+            _leanTarget = _verifyLean;
+            _leanCurrent = _verifyLean;
+        }
+
         void HandleMove()
         {
             float dt = Time.deltaTime;
             if (_stuntBadgeTimer > 0f) _stuntBadgeTimer -= dt;
+            if (_counterStrafeTimer > 0f) _counterStrafeTimer -= dt;
 
             if (_isVaulting)
             {
@@ -278,8 +330,11 @@ namespace Revoker
             Vector2 input = Vector2.zero;
             bool sprint = false;
             bool jumpPressed = false;
+            bool jumpHeld = false;
             bool crouchHeld = false;
             bool crouchPressed = false;
+            bool pronePressed = false;
+            float leanInput = 0f;
 
             if (kb != null)
             {
@@ -287,23 +342,29 @@ namespace Revoker
                         - (kb.aKey.isPressed || kb.leftArrowKey.isPressed ? 1f : 0f);
                 input.y = (kb.wKey.isPressed || kb.upArrowKey.isPressed ? 1f : 0f)
                         - (kb.sKey.isPressed || kb.downArrowKey.isPressed ? 1f : 0f);
-                sprint = kb.leftShiftKey.isPressed;
+                sprint = kb.leftShiftKey.isPressed && (weaponSystem == null || !weaponSystem.IsScopedIn);
                 jumpPressed = kb.spaceKey.wasPressedThisFrame;
+                jumpHeld = kb.spaceKey.isPressed;
                 crouchHeld = kb.cKey.isPressed || kb.leftCtrlKey.isPressed;
                 crouchPressed = kb.cKey.wasPressedThisFrame || kb.leftCtrlKey.wasPressedThisFrame;
+                bool zProne = kb.zKey.wasPressedThisFrame && (weaponSystem == null || !weaponSystem.IsScopedIn);
+                pronePressed = kb.leftAltKey.wasPressedThisFrame || zProne;
+                if (kb.qKey.isPressed) leanInput -= 1f;
+                if (kb.eKey.isPressed) leanInput += 1f;
             }
 
             if (_hasScriptMove)
             {
                 input = _scriptMove;
                 sprint = _scriptSprint;
-                if (_scriptJump) { jumpPressed = true; _scriptJump = false; }
+                if (_scriptJump) { jumpPressed = true; jumpHeld = true; _scriptJump = false; }
                 if (_scriptSlide) { crouchPressed = true; crouchHeld = true; }
             }
 
+            _strafeBankInput = input.x;
             if (input.sqrMagnitude > 1f) input.Normalize();
 
-            if (jumpPressed) _jumpBufferTimer = 0.10f;
+            if (jumpPressed) _jumpBufferTimer = 0.14f;
             else if (_jumpBufferTimer > 0f) _jumpBufferTimer -= dt;
 
             bool grounded = _body.isGrounded;
@@ -311,7 +372,7 @@ namespace Revoker
             {
                 if (!_wasGrounded && _verticalVel < -4f)
                     _landingDip = Mathf.Clamp(-_verticalVel * 0.012f, 0.04f, 0.14f);
-                _coyoteTimer = 0.12f;
+                _coyoteTimer = 0.13f;
             }
             else if (_coyoteTimer > 0f)
             {
@@ -320,69 +381,156 @@ namespace Revoker
 
             Vector3 wishDir = transform.right * input.x + transform.forward * input.y;
 
-            // Automatic ledge vault over waist/chest-high cover when jumping forward
-            if (!grounded && input.y > 0.35f && TryStartVault())
+            // 2-Tier Vaulting & High Mantling (when jumping or airborne forward into a ledge)
+            if (((!grounded && input.y > 0.25f) || (jumpPressed && input.y > 0.20f)) && TryStartVaultOrMantle())
                 return;
 
-            // Tactical Slide & Crouch
+            // Prone toggle (Left Alt always, or Z when not scoped in)
+            if (grounded && pronePressed && !_isSliding)
+            {
+                _hasVerificationOverride = false;
+                if (_stance == PlayerStance.Prone)
+                {
+                    if (CanStandTo(_standingHeight)) _stance = PlayerStance.Standing;
+                    else if (CanStandTo(1.12f)) _stance = PlayerStance.Crouching;
+                }
+                else
+                {
+                    _stance = PlayerStance.Prone;
+                }
+            }
+
+            // Tactical Slide, Slide-Cancel & Stance Transitions
             if (grounded)
             {
-                if (crouchPressed && !_isSliding && _horizontalVel.magnitude >= slideMinEntrySpeed)
-                {
-                    StartSlide(wishDir.sqrMagnitude > 0.01f ? wishDir.normalized : transform.forward);
-                }
-                else if (_isSliding)
+                if (_isSliding)
                 {
                     _slideTimer -= dt;
                     _horizontalVel = Vector3.MoveTowards(_horizontalVel, _slideDir * crouchSpeed, 11f * dt);
-                    if (_slideTimer <= 0f || !crouchHeld)
+
+                    // MW2019 Slide-Cancel: tap Crouch or Jump after 0.10s to snap cleanly out of slide!
+                    bool canCancel = _slideTimer < (slideDuration - 0.10f);
+                    if (canCancel && (crouchPressed || jumpPressed))
                     {
                         _isSliding = false;
                         _lastSlideEndTime = Time.time;
+                        _horizontalVel *= 0.78f;
+                        _stance = CanStandTo(_standingHeight) ? PlayerStance.Standing : PlayerStance.Crouching;
+                        SetStuntBadge("SLIDE CANCEL", 0.55f);
+                        if (jumpPressed)
+                        {
+                            _coyoteTimer = 0f;
+                            _jumpBufferTimer = 0f;
+                            _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
+                            _horizontalVel *= 1.06f;
+                        }
+                    }
+                    else if (_slideTimer <= 0f || !crouchHeld)
+                    {
+                        _isSliding = false;
+                        _lastSlideEndTime = Time.time;
+                        _stance = CanStandTo(_standingHeight) ? PlayerStance.Standing : PlayerStance.Crouching;
                     }
                 }
-
-                _isCrouching = !_isSliding && (crouchHeld || !CanStandUp());
+                else if (crouchPressed && _stance != PlayerStance.Prone && _horizontalVel.magnitude >= slideMinEntrySpeed)
+                {
+                    _hasVerificationOverride = false;
+                    StartSlide(wishDir.sqrMagnitude > 0.01f ? wishDir.normalized : transform.forward);
+                }
+                else if (!_hasVerificationOverride)
+                {
+                    if (_stance == PlayerStance.Prone)
+                    {
+                        if (sprint || jumpPressed)
+                        {
+                            if (CanStandTo(_standingHeight)) { _stance = PlayerStance.Standing; _jumpBufferTimer = 0f; }
+                            else if (CanStandTo(1.12f)) _stance = PlayerStance.Crouching;
+                        }
+                        else if (crouchPressed && CanStandTo(1.12f))
+                        {
+                            _stance = PlayerStance.Crouching;
+                        }
+                    }
+                    else
+                    {
+                        _stance = (crouchHeld || !CanStandTo(_standingHeight)) ? PlayerStance.Crouching : PlayerStance.Standing;
+                    }
+                }
+                _isCrouching = !_isSliding && _stance == PlayerStance.Crouching;
             }
             else
             {
                 _isSliding = false;
+                if (!_hasVerificationOverride) _stance = PlayerStance.Standing;
                 _isCrouching = false;
             }
 
-            // Horizontal acceleration
+            // Lean target (disabled while sprinting or sliding)
+            if (_hasVerificationOverride)
+                _leanTarget = _verifyLean;
+            else
+                _leanTarget = (_isSliding || (sprint && input.y > 0.2f)) ? 0f : leanInput;
+            _leanCurrent = Mathf.Lerp(_leanCurrent, _leanTarget, dt * leanSpeed);
+
+            // Horizontal Strafing, Direction Changes & Counter-Strafing
             if (!_isSliding)
             {
                 float weaponMul = weaponSystem != null ? weaponSystem.ActiveMoveSpeedMultiplier : 1f;
-                float targetSpeed = (_isCrouching ? crouchSpeed : (sprint ? sprintSpeed : walkSpeed)) * weaponMul;
+                float adsMul = (weaponSystem != null && weaponSystem.IsAiming) ? adsSpeedMultiplier : 1f;
+                float baseSpd = _stance == PlayerStance.Prone
+                    ? proneSpeed
+                    : (_isCrouching ? crouchSpeed : (sprint && _leanTarget == 0f ? sprintSpeed : walkSpeed));
+                float targetSpeed = baseSpd * weaponMul * adsMul;
                 Vector3 targetVel = wishDir * targetSpeed;
-                float accel = grounded ? groundAccel : airAccel;
 
-                if (!grounded && _horizontalVel.magnitude > targetSpeed && Vector3.Dot(_horizontalVel.normalized, wishDir) > 0.35f)
-                    _horizontalVel = Vector3.MoveTowards(_horizontalVel, wishDir * _horizontalVel.magnitude, airAccel * dt);
+                if (grounded)
+                {
+                    float curSpd = _horizontalVel.magnitude;
+                    if (curSpd > 2.4f && wishDir.sqrMagnitude > 0.1f && Vector3.Dot(_horizontalVel / curSpd, wishDir.normalized) < -0.35f)
+                    {
+                        // Counter-strafe instant stop + accuracy dead-zone window!
+                        _horizontalVel *= 0.18f;
+                        _counterStrafeTimer = 0.24f;
+                        if (Time.time - _lastCounterStrafeBadgeTime > 1.0f)
+                        {
+                            _lastCounterStrafeBadgeTime = Time.time;
+                            SetStuntBadge("COUNTER-STRAFE", 0.45f);
+                        }
+                    }
+                    else
+                    {
+                        bool reversingOrCutting = curSpd > 0.8f && wishDir.sqrMagnitude > 0.05f && Vector3.Dot(_horizontalVel / curSpd, wishDir.normalized) < 0.25f;
+                        float accel = wishDir.sqrMagnitude < 0.01f ? groundDecel : (reversingOrCutting ? directionChangeAccel : groundAccel);
+                        _horizontalVel = Vector3.MoveTowards(_horizontalVel, targetVel, accel * dt);
+                    }
+                }
                 else
-                    _horizontalVel = Vector3.MoveTowards(_horizontalVel, targetVel, accel * dt);
+                {
+                    if (_horizontalVel.magnitude > targetSpeed && Vector3.Dot(_horizontalVel.normalized, wishDir) > 0.35f)
+                        _horizontalVel = Vector3.MoveTowards(_horizontalVel, wishDir * _horizontalVel.magnitude, airAccel * dt);
+                    else
+                        _horizontalVel = Vector3.MoveTowards(_horizontalVel, targetVel, airAccel * dt);
+                }
             }
 
-            // Single grounded Jump / Slide-Hop
-            if (_jumpBufferTimer > 0f && _coyoteTimer > 0f)
+            // Grounded Jump (blocked while Prone; variable apex height on early Space release)
+            if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && _stance != PlayerStance.Prone)
             {
-                bool wasSlide = _isSliding;
-                _isSliding = false;
                 _coyoteTimer = 0f;
                 _jumpBufferTimer = 0f;
                 _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
-                if (wasSlide)
-                    _horizontalVel *= 1.05f;
             }
+
+            if (!grounded && _verticalVel > 2.5f && !jumpHeld && !_hasScriptMove)
+                _verticalVel *= Mathf.Pow(0.25f, dt * 8f);
 
             if (grounded && _verticalVel < 0f)
                 _verticalVel = -2f;
 
             _verticalVel += gravity * dt;
 
-            // Smooth CharacterController height for slide/crouch
-            float desiredHeight = _isSliding ? 0.95f : (_isCrouching ? 1.15f : _standingHeight);
+            // Smooth CharacterController height for Prone / Slide / Crouch / Stand
+            float desiredHeight = _isSliding ? 0.92f : (_stance == PlayerStance.Prone ? 0.52f : (_isCrouching ? 1.12f : _standingHeight));
             _body.height = Mathf.Lerp(_body.height, desiredHeight, dt * 16f);
             _body.center = new Vector3(0f, _body.height * 0.5f, 0f);
 
@@ -404,38 +552,44 @@ namespace Revoker
             SetStuntBadge("SLIDE", 0.70f);
         }
 
-        bool CanStandUp()
+        bool CanStandTo(float targetHeight)
         {
-            Vector3 origin = transform.position + Vector3.up * 0.55f;
-            if (Physics.SphereCast(origin, 0.34f, Vector3.up, out var hit, _standingHeight - 0.52f, ~(1 << playerBodyLayer), QueryTriggerInteraction.Ignore))
+            Vector3 origin = transform.position + Vector3.up * 0.35f;
+            float castDist = Mathf.Max(0.1f, targetHeight - 0.55f);
+            if (Physics.SphereCast(origin, 0.30f, Vector3.up, out var hit, castDist, ~(1 << playerBodyLayer), QueryTriggerInteraction.Ignore))
                 return hit.collider.GetComponentInParent<FPSController>() != null;
             return true;
         }
 
-        bool TryStartVault()
+        bool TryStartVaultOrMantle()
         {
             int mask = ~(1 << playerBodyLayer);
             Vector3 lowOrigin = transform.position + Vector3.up * 0.65f;
-            if (!Physics.Raycast(lowOrigin, transform.forward, out var wallHit, 0.85f, mask, QueryTriggerInteraction.Ignore))
+            if (!Physics.Raycast(lowOrigin, transform.forward, out var wallHit, 0.92f, mask, QueryTriggerInteraction.Ignore))
                 return false;
             if (wallHit.collider.GetComponentInParent<EnemyTarget>() != null) return false;
 
-            Vector3 highOrigin = transform.position + Vector3.up * 2.05f;
+            Vector3 highOrigin = transform.position + Vector3.up * 2.55f;
             if (Physics.Raycast(highOrigin, transform.forward, 0.95f, mask, QueryTriggerInteraction.Ignore))
                 return false;
 
-            Vector3 topProbe = wallHit.point + transform.forward * 0.35f + Vector3.up * 1.45f;
-            if (Physics.Raycast(topProbe, Vector3.down, out var topHit, 1.55f, mask, QueryTriggerInteraction.Ignore))
+            Vector3 topProbe = wallHit.point + transform.forward * 0.38f + Vector3.up * 2.05f;
+            if (Physics.Raycast(topProbe, Vector3.down, out var topHit, 2.15f, mask, QueryTriggerInteraction.Ignore))
             {
                 float heightGain = topHit.point.y - transform.position.y;
-                if (topHit.normal.y > 0.72f && heightGain >= 0.5f && heightGain <= 1.85f)
+                if (topHit.normal.y > 0.72f && heightGain >= 0.50f && heightGain <= 2.35f)
                 {
+                    bool isHighMantle = heightGain > 1.35f;
                     _isVaulting = true;
+                    _isSliding = false;
+                    _stance = PlayerStance.Standing;
                     _vaultTimer = 0f;
+                    _vaultDuration = isHighMantle ? 0.36f : 0.22f;
                     _vaultStart = transform.position;
-                    _vaultTarget = topHit.point + Vector3.up * 0.08f + transform.forward * 0.35f;
+                    _vaultTarget = topHit.point + Vector3.up * 0.08f + transform.forward * 0.40f;
+                    _verticalVel = 0f;
                     GameAudio.Instance?.PlayVault();
-                    SetStuntBadge("VAULT", 0.50f);
+                    SetStuntBadge(isHighMantle ? "MANTLE" : "VAULT", 0.55f);
                     return true;
                 }
             }
@@ -444,25 +598,28 @@ namespace Revoker
 
         void UpdateVault(float dt)
         {
-            _vaultTimer += dt / 0.22f;
+            _vaultTimer += dt / Mathf.Max(0.12f, _vaultDuration);
             float t = Mathf.Clamp01(_vaultTimer);
             float ease = 1f - Mathf.Pow(1f - t, 3f);
             Vector3 next = Vector3.Lerp(_vaultStart, _vaultTarget, ease);
-            next.y += Mathf.Sin(t * Mathf.PI) * 0.20f;
+            next.y += Mathf.Sin(t * Mathf.PI) * 0.22f;
             _body.Move(next - transform.position);
             if (t >= 1f)
             {
                 _isVaulting = false;
                 _verticalVel = 0f;
-                _horizontalVel = transform.forward * Mathf.Max(walkSpeed, _horizontalVel.magnitude);
+                _horizontalVel = transform.forward * Mathf.Max(walkSpeed * 0.85f, _horizontalVel.magnitude);
             }
         }
 
         void UpdateCameraRigEffects()
         {
             float dt = Time.deltaTime;
-            float targetRoll = _isSliding ? -4.5f : 0f;
-            _cameraRoll = Mathf.Lerp(_cameraRoll, targetRoll, dt * 10f);
+            float slideRoll = _isSliding ? -4.5f : 0f;
+            float leanRoll = -_leanCurrent * leanRollDegrees;
+            float strafeRoll = (_leanTarget == 0f && !_isSliding) ? (-_strafeBankInput * 1.6f) : 0f;
+            float targetRoll = slideRoll + leanRoll + strafeRoll;
+            _cameraRoll = Mathf.Lerp(_cameraRoll, targetRoll, dt * 12f);
 
             if (cameraPivot != null)
                 cameraPivot.localRotation = Quaternion.Euler(_pitch + _scopeSwayPitch, _scopeSwayYaw, _cameraRoll);
@@ -491,8 +648,24 @@ namespace Revoker
                 _bobTimer = 0f;
             }
 
-            float targetPivotY = _isSliding ? 0.85f : (_isCrouching ? 1.02f : _pivotBaseY);
+            float targetPivotY = _isSliding ? 0.85f : (_stance == PlayerStance.Prone ? 0.42f : (_isCrouching ? 1.02f : _pivotBaseY));
+
+            // Wall-clamped horizontal lean offset (prevents clipping camera through corner walls!)
+            float desiredLeanX = _leanCurrent * leanOffset;
+            if (Mathf.Abs(desiredLeanX) > 0.01f)
+            {
+                Vector3 rayOrigin = transform.position + Vector3.up * targetPivotY;
+                Vector3 leanDir = transform.right * Mathf.Sign(desiredLeanX);
+                float maxDist = Mathf.Abs(desiredLeanX);
+                if (Physics.SphereCast(rayOrigin, 0.16f, leanDir, out var hit, maxDist, ~(1 << playerBodyLayer), QueryTriggerInteraction.Ignore))
+                {
+                    if (hit.collider.GetComponentInParent<FPSController>() == null)
+                        desiredLeanX = Mathf.Sign(desiredLeanX) * Mathf.Max(0f, hit.distance - 0.06f);
+                }
+            }
+
             Vector3 lp = cameraPivot.localPosition;
+            lp.x = Mathf.Lerp(lp.x, desiredLeanX, Time.deltaTime * leanSpeed);
             lp.y = Mathf.Lerp(lp.y, targetPivotY + bobOffset - _landingDip, Time.deltaTime * 16f);
             cameraPivot.localPosition = lp;
         }

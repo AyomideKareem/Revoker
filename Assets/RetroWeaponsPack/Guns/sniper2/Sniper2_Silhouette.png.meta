@@ -1,10 +1,10 @@
 fileFormatVersion: 2
-guid: 5be1c52615f762e46bbce9b40ee96f05
+guid: cd769f32903fba04687d0e294275bfbe
 TextureImporter:
   internalIDToNameTable:
   - first:
-      213: -5178515513146446519
-    second: Medal_Executioner_0
+      213: -65204689963059385
+    second: Sniper2_Silhouette_0
   externalObjects: {}
   serializedVersion: 13
   mipmaps:
@@ -77,7 +77,7 @@ TextureImporter:
     maxTextureSize: 2048
     resizeAlgorithm: 0
     textureFormat: -1
-    textureCompression: 0
+    textureCompression: 1
     compressionQuality: 50
     crunchedCompression: 0
     allowsAlphaSplitting: 0
@@ -102,13 +102,13 @@ TextureImporter:
     serializedVersion: 2
     sprites:
     - serializedVersion: 2
-      name: Medal_Executioner_0
+      name: Sniper2_Silhouette_0
       rect:
         serializedVersion: 2
         x: 0
         y: 0
-        width: 256
-        height: 256
+        width: 128
+        height: 64
       alignment: 0
       pivot: {x: 0, y: 0}
       border: {x: 0, y: 0, z: 0, w: 0}
@@ -117,8 +117,8 @@ TextureImporter:
       physicsShape: []
       tessellationDetail: -1
       bones: []
-      spriteID: 94d6e07e3973228b0800000000000000
-      internalID: -5178515513146446519
+      spriteID: 747ff011ea8581ff0800000000000000
+      internalID: -65204689963059385
       vertices: []
       indices: 
       edges: []
@@ -137,7 +137,7 @@ TextureImporter:
     spriteCustomMetadata:
       entries: []
     nameFileIdTable:
-      Medal_Executioner_0: -5178515513146446519
+      Sniper2_Silhouette_0: -65204689963059385
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

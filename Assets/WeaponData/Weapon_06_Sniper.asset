@@ -51,6 +51,7 @@ MonoBehaviour:
   audioPitch: 1.14
   audioGain: 0.9
   useScopeOverlay: 1
+  scopeStyle: 0
   scopeZoomFov: 18
   scopeAltZoomFov: 10
   scopeSwayAmplitude: 0.14

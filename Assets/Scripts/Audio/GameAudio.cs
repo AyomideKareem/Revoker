@@ -68,9 +68,6 @@ namespace Revoker
         AudioClip _medalHighClip;
         AudioClip _heartbeatClip;
         AudioClip _boltCycleClip;
-        AudioClip _revokerReadyClip;
-        AudioClip _revokerActivateClip;
-        AudioClip _mythicKillClip;
 
         const int SampleRate = 44100;
 
@@ -141,9 +138,6 @@ namespace Revoker
         public void PlayMedalEarned(bool highTier) => PlaySfx(highTier ? _medalHighClip : _medalStdClip, highTier ? 0.65f : 0.52f, 1f);
         public void PlayHeartbeat(float intensity) => PlaySfx(_heartbeatClip, Mathf.Clamp01(intensity) * 0.32f, 1f);
         public void PlayBoltCycle() => PlaySfx(_boltCycleClip, 0.55f, Random.Range(0.96f, 1.04f));
-        public void PlayRevokerReady() => PlaySfx(_revokerReadyClip, 0.65f, 1f);
-        public void PlayRevokerActivate() => PlaySfx(_revokerActivateClip, 0.85f, 1f);
-        public void PlayMythicKill() => PlaySfx(_mythicKillClip, 0.78f, Random.Range(0.95f, 1.06f));
 
         void PlaySfx(AudioClip clip, float baseVol, float pitch)
         {
@@ -178,9 +172,6 @@ namespace Revoker
             _medalHighClip = CreateMilestoneClip();
             _heartbeatClip = CreateToneEnvelope("SFX_Heartbeat", 0.16f, 58f, 38f, 0.72f, true);
             _boltCycleClip = CreateReloadClip();
-            _revokerReadyClip = CreateDoublePing("SFX_RevokerReady", 0.26f, 880f, 1318.5f);
-            _revokerActivateClip = CreateToneEnvelope("SFX_RevokerActivate", 0.52f, 95f, 440f, 0.88f, true);
-            _mythicKillClip = CreateDoublePing("SFX_MythicKill", 0.36f, 1480f, 220f);
         }
 
         static void ApplyEdgeFade(float[] samples)
