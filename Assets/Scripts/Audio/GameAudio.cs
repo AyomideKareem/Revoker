@@ -53,6 +53,7 @@ namespace Revoker
         AudioClip _pickupClip;
         AudioClip _milestoneClip;
         AudioClip _uiClickClip;
+        AudioClip _uiHoverClip;
         AudioClip _ambientClip;
         AudioClip _slideClip;
         AudioClip _exoJumpClip;
@@ -125,6 +126,7 @@ namespace Revoker
         public void PlayPickup() => PlaySfx(_pickupClip, 0.55f, Random.Range(0.92f, 1.08f));
         public void PlayMilestone() => PlaySfx(_milestoneClip, 0.7f, 1f);
         public void PlayUiClick() => PlaySfx(_uiClickClip, 0.4f, 1f);
+        public void PlayUiHover() => PlaySfx(_uiHoverClip, 0.22f, Random.Range(0.97f, 1.03f));
         public void PlaySlide() => PlaySfx(_slideClip, 0.52f, Random.Range(0.95f, 1.06f));
         public void PlayExoJump() => PlaySfx(_exoJumpClip, 0.55f, Random.Range(0.96f, 1.08f));
         public void PlayWallRunStep() => PlaySfx(_wallStepClip, 0.34f, Random.Range(0.92f, 1.12f));
@@ -157,6 +159,7 @@ namespace Revoker
             _pickupClip = CreateToneEnvelope("SFX_Pickup", 0.10f, 880f, 1320f, 0.55f, false);
             _milestoneClip = CreateMilestoneClip();
             _uiClickClip = CreateNoiseBurst("SFX_UiClick", 0.025f, 0.45f);
+            _uiHoverClip = CreateToneEnvelope("SFX_UiHover", 0.018f, 1480f, 920f, 0.26f, true);
             _ambientClip = CreateAmbientBed();
             _slideClip = CreateNoiseBurst("SFX_Slide", 0.35f, 0.55f);
             _exoJumpClip = CreateToneEnvelope("SFX_ExoJump", 0.18f, 220f, 540f, 0.65f, true);

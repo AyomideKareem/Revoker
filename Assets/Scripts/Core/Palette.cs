@@ -50,6 +50,24 @@ namespace Revoker
         public static readonly Color MilMuted = Hex("#8B9689");
         public static readonly Color MilAlert = Hex("#D93A32");
 
+        // Modern Warfare / Warzone Gunmetal-Slate Tactical UI Tokens
+        public static readonly Color CodBgDeep = Hex("#0A0D10");
+        public static readonly Color CodPanelDark = Hex("#11161B");
+        public static readonly Color CodPanelHover = Hex("#1C2731");
+        public static readonly Color CodPanelSelected = Hex("#162A38");
+        public static readonly Color CodBorderSubtle = Hex("#323D47");
+        public static readonly Color CodBorderLight = Hex("#CBD5DC");
+        public static readonly Color CodAccent = Hex("#4EA8DE");
+        public static readonly Color CodAccentBright = Hex("#7CC4ED");
+        public static readonly Color CodGold = Hex("#D8B25C");
+        public static readonly Color CodTextPrimary = Hex("#F1F3F0");
+        public static readonly Color CodTextSecondary = Hex("#9BA7AF");
+        public static readonly Color CodTextDim = Hex("#69757D");
+        public static readonly Color CodHealth = Hex("#EAECE8");
+        public static readonly Color CodWarn = Hex("#E5A93B");
+        public static readonly Color CodAlert = Hex("#E03E36");
+        public static readonly Color CodSuccess = Hex("#5EC068");
+
         public static Color WithAlpha(Color c, float alpha) => new Color(c.r, c.g, c.b, alpha);
 
         static Color Hex(string hex)
