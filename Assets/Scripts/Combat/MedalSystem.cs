@@ -17,7 +17,11 @@ namespace Revoker
         FuryKill,
         Bloodthirsty,
         Kingslayer,
-        Survivor
+        Survivor,
+        Revoked,
+        Disintegrated,
+        Executioner,
+        Unstoppable
     }
 
     public struct KillContext
@@ -30,6 +34,7 @@ namespace Revoker
         public bool whileSliding;
         public float playerHealth;
         public EnemyRole targetRole;
+        public bool isRevokedKill;
     }
 
     public struct MedalAward
@@ -60,6 +65,7 @@ namespace Revoker
         int _killStreak;
         int _multiKillCount;
         float _lastKillTime = -99f;
+        int _revokedKillsThisActivation;
 
         public static MedalSystem EnsureExists()
         {
@@ -97,6 +103,12 @@ namespace Revoker
                 _spriteCache[type] = sp;
             }
             return sp;
+        }
+
+        public void NotifyRevokerActivated()
+        {
+            _revokedKillsThisActivation = 0;
+            Grant(MedalType.Revoked);
         }
 
         public void EvaluateKill(KillContext ctx)
@@ -142,6 +154,18 @@ namespace Revoker
 
             if (ctx.playerHealth > 0f && ctx.playerHealth <= 35f)
                 Grant(MedalType.Survivor);
+
+            if (ctx.isRevokedKill)
+            {
+                _revokedKillsThisActivation++;
+                if (ctx.isHeadshot || ctx.isMelee)
+                    Grant(MedalType.Executioner);
+                else
+                    Grant(MedalType.Disintegrated);
+
+                if (_revokedKillsThisActivation == 3)
+                    Grant(MedalType.Unstoppable);
+            }
         }
 
         public void AwardMedalDirect(MedalType type) => Grant(type);
@@ -178,6 +202,10 @@ namespace Revoker
                 case MedalType.FuryKill: title = "FURY KILL"; sub = "4+ RAPID ELIMINATIONS"; bonus = 300; high = true; break;
                 case MedalType.Bloodthirsty: title = "BLOODTHIRSTY"; sub = "5-KILL STREAK"; bonus = 250; high = true; break;
                 case MedalType.Kingslayer: title = "KINGSLAYER"; sub = "HIGH-VALUE TARGET DOWN"; bonus = 200; high = true; break;
+                case MedalType.Revoked: title = "REVOKED"; sub = "MYTHIC OVERDRIVE ACTIVATED"; bonus = 100; break;
+                case MedalType.Disintegrated: title = "DISINTEGRATED"; sub = "REVOKED ELIMINATION"; bonus = 125; break;
+                case MedalType.Executioner: title = "EXECUTIONER"; sub = "REVOKED HEADSHOT / MELEE"; bonus = 200; high = true; break;
+                case MedalType.Unstoppable: title = "UNSTOPPABLE"; sub = "3+ KILLS IN ONE REVOKED"; bonus = 300; high = true; break;
                 default: title = "SURVIVOR"; sub = "LOW-HEALTH ELIMINATION"; bonus = 150; break;
             }
 

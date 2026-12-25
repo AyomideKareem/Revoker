@@ -758,6 +758,7 @@ namespace Revoker
             _nextHitIsStealth = false;
 
             CurrentHealth -= amount;
+            RevokerOverdrive.Instance?.AddDamageCharge(amount);
             animator?.SetTrigger("Hit");
             if (_flashRoutine != null) StopCoroutine(_flashRoutine);
             _flashRoutine = StartCoroutine(HitFeedbackCoroutine());
@@ -830,8 +831,16 @@ namespace Revoker
             foreach (var col in GetComponentsInChildren<Collider>(true))
                 col.enabled = false;
 
-            GameAudio.Instance?.PlayEnemyDestroy();
-            VfxPool.Instance?.SpawnBurst(transform.position + Vector3.up * 1.15f, Palette.EnemyCore, 14, 1.1f, 1.1f);
+            bool mythicKill = RevokerOverdrive.Instance != null && RevokerOverdrive.Instance.IsActive;
+            if (mythicKill)
+            {
+                GameAudio.Instance?.PlayMythicKill();
+            }
+            else
+            {
+                GameAudio.Instance?.PlayEnemyDestroy();
+                VfxPool.Instance?.SpawnBurst(transform.position + Vector3.up * 1.15f, Palette.EnemyCore, 14, 1.1f, 1.1f);
+            }
             SquadCoordinator.Instance?.Unregister(this);
 
             var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
@@ -846,7 +855,8 @@ namespace Revoker
                 distance = dist,
                 whileSliding = player != null && player.IsRecentlySliding,
                 playerHealth = playerHp,
-                targetRole = role
+                targetRole = role,
+                isRevokedKill = mythicKill
             };
             GameLoop.Instance?.NotifyEnemyDefeated(this, scoreValue, ctx);
 
@@ -857,7 +867,55 @@ namespace Revoker
                 animator.SetTrigger("Death");
             }
 
-            StartCoroutine(CleanupAfterDeathCoroutine());
+            if (mythicKill)
+                StartCoroutine(MythicDissolveDeathCoroutine());
+            else
+                StartCoroutine(CleanupAfterDeathCoroutine());
+        }
+
+        static int _mythicStyleToggle;
+
+        IEnumerator MythicDissolveDeathCoroutine()
+        {
+            string matRes = (_mythicStyleToggle++ % 2 == 0) ? "VFX/MythicEnemyDissolve" : "VFX/MythicEnemySlice";
+            var template = Resources.Load<Material>(matRes);
+            var clones = new System.Collections.Generic.List<Material>();
+
+            if (template != null && _renderers != null)
+            {
+                for (int i = 0; i < _renderers.Length; i++)
+                {
+                    var r = _renderers[i];
+                    if (r == null) continue;
+                    var origMats = r.sharedMaterials;
+                    var newMats = new Material[origMats.Length];
+                    for (int m = 0; m < origMats.Length; m++)
+                    {
+                        var c = new Material(template);
+                        if (origMats[m] != null)
+                        {
+                            if (origMats[m].HasProperty("_BaseMap")) c.SetTexture("_BaseMap", origMats[m].GetTexture("_BaseMap"));
+                            if (origMats[m].HasProperty("_BumpMap")) c.SetTexture("_BumpMap", origMats[m].GetTexture("_BumpMap"));
+                        }
+                        newMats[m] = c;
+                        clones.Add(c);
+                    }
+                    r.sharedMaterials = newMats;
+                }
+            }
+
+            float dur = 1.35f;
+            for (float t = 0f; t < dur; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / dur);
+                for (int i = 0; i < clones.Count; i++)
+                    clones[i].SetFloat("_DissolveAmount", k);
+                yield return null;
+            }
+
+            for (int i = 0; i < clones.Count; i++)
+                if (clones[i] != null) Destroy(clones[i]);
+            Destroy(gameObject);
         }
 
         IEnumerator CleanupAfterDeathCoroutine()

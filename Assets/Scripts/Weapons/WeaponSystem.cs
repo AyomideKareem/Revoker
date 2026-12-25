@@ -183,6 +183,13 @@ namespace Revoker
             }
         }
 
+        public void RefillActiveMagInstant()
+        {
+            if (_active == null || _active.def.isMelee) return;
+            _active.currentAmmo = _active.def.magazineSize;
+            AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, _isReloading);
+        }
+
         void Update()
         {
             if (GameLoop.Instance != null && GameLoop.Instance.State != RunState.Running)
@@ -585,7 +592,13 @@ namespace Revoker
                 return false;
             }
 
-            _nextFireTime = Time.time + def.fireInterval;
+            var ov = RevokerOverdrive.Instance;
+            float dmgMul = ov != null ? ov.DamageMultiplier : 1f;
+            float rofMul = ov != null ? ov.FireIntervalMultiplier : 1f;
+            float recMul = ov != null ? ov.RecoilMultiplier : 1f;
+            bool isRevoked = ov != null && ov.IsActive;
+
+            _nextFireTime = Time.time + def.fireInterval * rofMul;
             _active.currentAmmo--;
             AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, _isReloading);
 
@@ -607,6 +620,7 @@ namespace Revoker
 
             SquadCoordinator.Instance?.NotifyGunshot(origin, 26f);
 
+            Color tracerCol = isRevoked ? new Color(1.0f, 0.30f, 0.12f, 1f) : Palette.PickupAmmo;
             for (int p = 0; p < Mathf.Max(1, def.pelletsPerShot); p++)
             {
                 Vector3 dir = ApplySpread(forward, spreadDeg);
@@ -616,28 +630,30 @@ namespace Revoker
                     dir,
                     def.muzzleVelocity,
                     def.bulletGravityScale,
-                    def.damage,
+                    def.damage * dmgMul,
                     def.critMultiplier,
                     true,
                     def.projectileMesh,
-                    Palette.PickupAmmo);
+                    tracerCol);
             }
 
             // Now apply audio, recoil kick, spread bloom, muzzle flash, and animations AFTER shot leaves barrel
-            GameAudio.Instance?.PlayWeaponShot(def.fireClip, def.audioPitch, def.audioGain);
+            GameAudio.Instance?.PlayWeaponShot(def.fireClip, def.audioPitch * (isRevoked ? 1.06f : 1f), def.audioGain);
             if (def.useScopeOverlay)
                 StartCoroutine(DelayedBoltCycleCoroutine());
-            _recoilOffset += new Vector3(0f, 0.004f, -def.viewmodelRecoilKick);
+            _recoilOffset += new Vector3(0f, 0.004f, -def.viewmodelRecoilKick * recMul);
             _spreadKick = Mathf.Min(1f, _spreadKick + (def.fireMode == FireMode.FullAuto ? 0.25f : 0.55f));
 
             if (player != null)
             {
-                float adsFactor = _isAiming ? 0.65f : 1f;
+                float adsFactor = (_isAiming ? 0.65f : 1f) * recMul;
                 float yawKick = UnityEngine.Random.Range(-def.cameraRecoilYaw, def.cameraRecoilYaw) * adsFactor;
                 player.AddRecoilKick(yawKick, def.cameraRecoilPitch * adsFactor);
                 player.bodyController?.TriggerFire();
             }
 
+            if (_active.muzzleLight != null)
+                _active.muzzleLight.color = isRevoked ? new Color(1f, 0.35f, 0.12f) : new Color(1f, 0.78f, 0.42f);
             TriggerMuzzleFlash();
             _active.armsAnimator?.SetTrigger("Fire");
             _active.gunAnimator?.SetTrigger("Fire");

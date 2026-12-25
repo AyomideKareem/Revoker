@@ -63,6 +63,12 @@ namespace Revoker
         float _lowHealthAlpha;
         float _heartbeatPhase;
 
+        // Bottom-Center REVOKER OVERDRIVE Gauge
+        Image _revokerBorder;
+        Image _revokerFill;
+        TextMeshProUGUI _revokerLabelText;
+        TextMeshProUGUI _revokerValueText;
+
         // Overhead Enemy Health Bars
         RectTransform _enemyBarsRoot;
         Camera _hudCam;
@@ -331,6 +337,7 @@ namespace Revoker
             UpdateLowHealthEffect();
             UpdateEnemyHealthBars();
             UpdateSniperScopeOverlay();
+            UpdateRevokerHud();
         }
 
         void UpdateCompassAndStuntHud()
@@ -648,14 +655,34 @@ namespace Revoker
             SetRect(_medalSubText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -142f), new Vector2(0f, -120f));
             medalGo.SetActive(false);
 
-            // Bottom-center Military Stunt Telemetry Pill
-            var stuntBg = CreatePanel(_hudRoot.transform, "StuntPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 44f), new Vector2(160f, 80f), Palette.WithAlpha(Palette.MilBgDark, 0.84f));
+            // Bottom-center Military Stunt Telemetry Pill (shifted above Revoker Overdrive gauge)
+            var stuntBg = CreatePanel(_hudRoot.transform, "StuntPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-160f, 92f), new Vector2(160f, 126f), Palette.WithAlpha(Palette.MilBgDark, 0.84f));
             stuntBg.raycastTarget = false;
             CreatePanel(stuntBg.transform, "StuntAccent", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 3f), Palette.MilOliveBright).raycastTarget = false;
             _stuntPill = stuntBg.gameObject;
-            _stuntPillText = CreateStyledText(stuntBg.transform, "StuntText", "WALLRUN  //  14.0 M/S", 15, TextAlignmentOptions.Center, Palette.MilBrass);
+            _stuntPillText = CreateStyledText(stuntBg.transform, "StuntText", "SLIDE  //  14.0 M/S", 15, TextAlignmentOptions.Center, Palette.MilBrass);
             SetRect(_stuntPillText.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             _stuntPill.SetActive(false);
+
+            // Bottom-center REVOKER OVERDRIVE Gauge
+            _revokerBorder = CreatePanel(_hudRoot.transform, "RevokerGaugeBorder", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-175f, 32f), new Vector2(175f, 82f), Palette.MilBorder);
+            _revokerBorder.raycastTarget = false;
+            var revInner = CreatePanel(_revokerBorder.transform, "RevokerGaugeBg", Vector2.zero, Vector2.one, new Vector2(1.5f, 1.5f), new Vector2(-1.5f, -1.5f), Palette.WithAlpha(Palette.MilBgDark, 0.88f));
+            revInner.raycastTarget = false;
+
+            _revokerLabelText = CreateStyledText(revInner.transform, "RevLbl", "REVOKER OVERDRIVE", 12, TextAlignmentOptions.MidlineLeft, Palette.MilMuted);
+            SetRect(_revokerLabelText.rectTransform, new Vector2(0f, 0.44f), new Vector2(0.75f, 1f), new Vector2(12f, 0f), Vector2.zero);
+
+            _revokerValueText = CreateStyledText(revInner.transform, "RevVal", "0%", 13, TextAlignmentOptions.MidlineRight, Palette.MilBrass);
+            SetRect(_revokerValueText.rectTransform, new Vector2(0.72f, 0.44f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-12f, 0f));
+
+            var revTrack = CreatePanel(revInner.transform, "RevTrack", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(12f, 8f), new Vector2(-12f, 18f), Palette.MilPanel);
+            revTrack.raycastTarget = false;
+            _revokerFill = CreatePanel(revTrack.transform, "RevFill", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.MilBrass);
+            _revokerFill.type = Image.Type.Filled;
+            _revokerFill.fillMethod = Image.FillMethod.Horizontal;
+            _revokerFill.fillAmount = 0f;
+            _revokerFill.raycastTarget = false;
         }
 
         // ============================================================
@@ -1461,6 +1488,53 @@ namespace Revoker
             {
                 _damageVignette.color = new Color(1f, 1f, 1f, 0.72f * (1f - k));
             }, Ease.OutCubic, true));
+        }
+
+        public void ShowRevokerActivationBanner()
+        {
+            TriggerScreenFlash(new Color(1f, 0.45f, 0.14f, 1f), 0.32f, 0.35f);
+            ShowBannerToast("REVOKED  //  MYTHIC OVERDRIVE", new Color(1f, 0.65f, 0.22f, 1f));
+        }
+
+        void UpdateRevokerHud()
+        {
+            if (_revokerFill == null) return;
+            var ov = RevokerOverdrive.Instance;
+            if (ov == null) return;
+
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 7f);
+            if (ov.IsActive)
+            {
+                Color mythicCol = Color.Lerp(new Color(1f, 0.30f, 0.10f, 1f), new Color(1f, 0.72f, 0.20f, 1f), pulse);
+                _revokerFill.fillAmount = ov.ActiveNormalized;
+                _revokerFill.color = mythicCol;
+                _revokerBorder.color = mythicCol;
+                _revokerLabelText.text = "REVOKED  //  MYTHIC";
+                _revokerLabelText.color = mythicCol;
+                _revokerValueText.text = $"{ov.ActiveRemainingSeconds:0.0}S";
+                _revokerValueText.color = Palette.MilSand;
+            }
+            else if (ov.IsReady)
+            {
+                Color readyCol = Color.Lerp(Palette.MilBrass, Palette.MilSand, pulse);
+                _revokerFill.fillAmount = 1f;
+                _revokerFill.color = readyCol;
+                _revokerBorder.color = readyCol;
+                _revokerLabelText.text = "[X]  ACTIVATE REVOKED";
+                _revokerLabelText.color = readyCol;
+                _revokerValueText.text = "READY";
+                _revokerValueText.color = readyCol;
+            }
+            else
+            {
+                _revokerFill.fillAmount = ov.Charge01;
+                _revokerFill.color = Palette.MilBrass;
+                _revokerBorder.color = Palette.MilBorder;
+                _revokerLabelText.text = "REVOKER OVERDRIVE";
+                _revokerLabelText.color = Palette.MilMuted;
+                _revokerValueText.text = $"{Mathf.RoundToInt(ov.Charge01 * 100f)}%";
+                _revokerValueText.color = Palette.MilBrass;
+            }
         }
 
         void UpdateLowHealthEffect()
