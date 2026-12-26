@@ -46,6 +46,7 @@ namespace Revoker
                 if (weaponSystem.ActiveDefinition != null)
                     OnWeaponSwitched(weaponSystem.ActiveIndex, weaponSystem.ActiveDefinition);
             }
+            SetLayerRecursive(player != null ? player.playerBodyLayer : 8);
         }
 
         void OnDestroy()
@@ -57,7 +58,7 @@ namespace Revoker
         void BuildWorldWeapons()
         {
             if (!mirrorWeaponRig || _handAttachR == null || weaponSystem == null) return;
-            int layer = gameObject.layer;
+            int layer = player != null ? player.playerBodyLayer : 8;
 
             var holder = new GameObject("WorldWeaponHolder");
             holder.transform.SetParent(transform, false);
@@ -140,7 +141,13 @@ namespace Revoker
 
             bodyAnimator.SetFloat("MoveX", _smoothMoveX);
             bodyAnimator.SetFloat("MoveZ", _smoothMoveZ);
-            bodyAnimator.SetBool("Crouch", player != null && (player.IsCrouching || player.IsSliding));
+            bodyAnimator.SetBool("Crouch", player != null && (player.IsCrouching || player.IsSliding || player.IsVaulting));
+
+            float targetPitch = player != null && player.IsVaulting ? 14f : (player != null && !player.IsGrounded ? -4f : 0f);
+            bodyAnimator.transform.localRotation = Quaternion.Slerp(
+                bodyAnimator.transform.localRotation,
+                Quaternion.Euler(targetPitch, 0f, 0f),
+                dt * 12f);
         }
 
         void LateUpdate()

@@ -69,6 +69,11 @@ namespace Revoker
         AudioClip _medalHighClip;
         AudioClip _heartbeatClip;
         AudioClip _boltCycleClip;
+        AudioClip _syringeDrawClip;
+        AudioClip _syringeInjectClip;
+        AudioClip _jumpTakeoffClip;
+        AudioClip _jumpLandClip;
+        AudioClip _ledgeGrabClip;
 
         const int SampleRate = 44100;
 
@@ -140,6 +145,11 @@ namespace Revoker
         public void PlayMedalEarned(bool highTier) => PlaySfx(highTier ? _medalHighClip : _medalStdClip, highTier ? 0.65f : 0.52f, 1f);
         public void PlayHeartbeat(float intensity) => PlaySfx(_heartbeatClip, Mathf.Clamp01(intensity) * 0.32f, 1f);
         public void PlayBoltCycle() => PlaySfx(_boltCycleClip, 0.55f, Random.Range(0.96f, 1.04f));
+        public void PlaySyringeDraw() => PlaySfx(_syringeDrawClip, 0.48f, Random.Range(0.97f, 1.03f));
+        public void PlaySyringeInject() => PlaySfx(_syringeInjectClip, 0.68f, 1f);
+        public void PlayJumpTakeoff() => PlaySfx(_jumpTakeoffClip, 0.36f, Random.Range(0.95f, 1.06f));
+        public void PlayJumpLand(float impact) => PlaySfx(_jumpLandClip, Mathf.Lerp(0.30f, 0.82f, Mathf.Clamp01(impact)), Random.Range(0.92f, 1.05f));
+        public void PlayLedgeGrab() => PlaySfx(_ledgeGrabClip, 0.56f, Random.Range(0.94f, 1.06f));
 
         void PlaySfx(AudioClip clip, float baseVol, float pitch)
         {
@@ -175,6 +185,45 @@ namespace Revoker
             _medalHighClip = CreateMilestoneClip();
             _heartbeatClip = CreateToneEnvelope("SFX_Heartbeat", 0.16f, 58f, 38f, 0.72f, true);
             _boltCycleClip = CreateReloadClip();
+            _syringeDrawClip = CreateDoublePing("SFX_SyringeDraw", 0.08f, 1680f, 2240f);
+            _syringeInjectClip = CreateSyringeInjectClip();
+            _jumpTakeoffClip = CreateToneEnvelope("SFX_JumpTakeoff", 0.11f, 120f, 210f, 0.42f, true);
+            _jumpLandClip = CreateToneEnvelope("SFX_JumpLand", 0.13f, 130f, 38f, 0.78f, true);
+            _ledgeGrabClip = CreateToneEnvelope("SFX_LedgeGrab", 0.09f, 240f, 75f, 0.65f, true);
+        }
+
+        static AudioClip CreateSyringeInjectClip()
+        {
+            int len = (int)(0.42f * SampleRate);
+            float[] data = new float[len];
+            var rng = new System.Random(271);
+            float lp = 0f;
+            float phase = 0f;
+            float thudPhase = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / len;
+                float sec = (float)i / SampleRate;
+                float n = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, n, 0.48f);
+
+                // Weighty muffled chest-impact thud (0..55ms)
+                float thud = 0f;
+                if (sec < 0.06f)
+                {
+                    float tk = sec / 0.06f;
+                    thudPhase += 2f * Mathf.PI * Mathf.Lerp(115f, 42f, tk) / SampleRate;
+                    thud = Mathf.Sin(thudPhase) * Mathf.Pow(1f - tk, 1.8f) * 0.72f;
+                }
+
+                // Pressurized pneumatic hiss + warm medical surge
+                float hissEnv = sec > 0.02f ? Mathf.Sin(Mathf.Min(1f, (t - 0.04f) * 7f) * Mathf.PI * 0.5f) * Mathf.Exp(-t * 3.8f) : 0f;
+                float freq = Mathf.Lerp(420f, 680f, t);
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float chimeEnv = t > 0.14f ? Mathf.Pow(1f - (t - 0.14f) / 0.86f, 1.6f) * 0.22f : 0f;
+                data[i] = Mathf.Clamp(thud + lp * hissEnv * 0.58f + Mathf.Sin(phase) * chimeEnv, -0.95f, 0.95f);
+            }
+            return BuildClip("SFX_SyringeInject", data);
         }
 
         static void ApplyEdgeFade(float[] samples)

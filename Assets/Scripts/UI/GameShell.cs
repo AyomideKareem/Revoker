@@ -77,7 +77,13 @@ namespace Revoker
         UnityEngine.UI.Image _flashOverlay;
         UnityEngine.UI.Image _damageVignette;
         UnityEngine.UI.Image _lowHealthVignette;
+        UnityEngine.UI.Image _healVignette;
         TextMeshProUGUI _lowHealthWarnText;
+        UnityEngine.UI.Image _stimBorder;
+        UnityEngine.UI.Image _stimFill;
+        UnityEngine.UI.Image _stimIcon;
+        TextMeshProUGUI _stimStatusText;
+        Coroutine _healVignetteRoutine;
         float _lowHealthAlpha;
         float _heartbeatPhase;
         float _healthTrailVal = 1f;
@@ -370,6 +376,7 @@ namespace Revoker
                     loop.Weapon.WeaponSwitched += OnWeaponSwitched;
                     loop.Weapon.AmmoChanged += OnAmmoChanged;
                     loop.Weapon.HitConfirmed += OnHitConfirmed;
+                    loop.Weapon.SyringeInjected += OnSyringeInjected;
                     RefreshWeaponSlots(loop.Weapon);
                     if (loop.Weapon.ActiveDefinition != null)
                         OnWeaponSwitched(loop.Weapon.ActiveIndex, loop.Weapon.ActiveDefinition);
@@ -443,8 +450,55 @@ namespace Revoker
 
             UpdateCompassAndStuntHud();
             UpdateLowHealthEffect();
+            UpdateStimSlotHud();
             UpdateEnemyHealthBars();
             UpdateSniperScopeOverlay();
+        }
+
+        void UpdateStimSlotHud()
+        {
+            var loop = GameLoop.Instance;
+            if (loop == null || loop.Weapon == null || _stimStatusText == null) return;
+            var w = loop.Weapon;
+            var p = loop.Player;
+
+            if (_stimFill != null)
+                _stimFill.fillAmount = w.SyringeCooldownNormalized;
+
+            if (w.IsUsingSyringe)
+            {
+                _stimStatusText.text = "HEAL";
+                _stimStatusText.color = Palette.CodSuccess;
+                if (_stimIcon != null) _stimIcon.color = Palette.CodSuccess;
+                if (_stimBorder != null) _stimBorder.color = Palette.CodSuccess;
+            }
+            else if (w.IsSyringeReady)
+            {
+                bool lowHp = p != null && p.CurrentHealth <= p.maxHealth * 0.55f;
+                float pulse = lowHp ? (0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 7f)) : 1f;
+                _stimStatusText.text = lowHp ? "HEAL" : "READY";
+                _stimStatusText.color = lowHp ? Palette.WithAlpha(Palette.CodGold, pulse) : Palette.CodSuccess;
+                if (_stimIcon != null) _stimIcon.color = lowHp ? Palette.WithAlpha(Palette.CodSuccess, pulse) : Palette.CodTextPrimary;
+                if (_stimBorder != null) _stimBorder.color = lowHp ? Palette.WithAlpha(Palette.CodSuccess, pulse) : Palette.WithAlpha(Palette.CodSuccess, 0.72f);
+            }
+            else
+            {
+                _stimStatusText.text = $"{Mathf.CeilToInt(w.SyringeCooldownRemaining)}s";
+                _stimStatusText.color = Palette.CodTextSecondary;
+                if (_stimIcon != null) _stimIcon.color = Palette.WithAlpha(Palette.CodTextSecondary, 0.45f);
+                if (_stimBorder != null) _stimBorder.color = Palette.WithAlpha(Palette.CodBorderSubtle, 0.55f);
+            }
+        }
+
+        void OnSyringeInjected()
+        {
+            if (_healVignette == null) return;
+            if (_healVignetteRoutine != null) StopCoroutine(_healVignetteRoutine);
+            _healVignetteRoutine = StartCoroutine(Ease.Tween(0.70f, k =>
+            {
+                float a = Mathf.Sin(k * Mathf.PI) * 0.32f;
+                _healVignette.color = new Color(0.24f, 0.90f, 0.62f, a);
+            }, Ease.OutCubic, true));
         }
 
         void UpdateCompassAndStuntHud()
@@ -568,6 +622,14 @@ namespace Revoker
             _damageVignette.color = new Color(1f, 1f, 1f, 0f);
             _damageVignette.raycastTarget = false;
             SetRect(_damageVignette.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            var healGo = new GameObject("HealVignette");
+            healGo.transform.SetParent(canvasGo.transform, false);
+            _healVignette = healGo.AddComponent<UnityEngine.UI.Image>();
+            _healVignette.sprite = VignetteSprite;
+            _healVignette.color = new Color(0.24f, 0.90f, 0.62f, 0f);
+            _healVignette.raycastTarget = false;
+            SetRect(_healVignette.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
             _flashOverlay = CreatePanel(canvasGo.transform, "FlashOverlay", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodAccentBright, 0f));
             _flashOverlay.raycastTarget = false;
@@ -716,6 +778,28 @@ namespace Revoker
             _lowHealthWarnText = CreateText(_hudRoot.transform, "LowHealthWarn", "CRITICAL VITALS", 13, TextAlignmentOptions.MidlineLeft, Palette.CodAlert, true, 2.4f);
             SetRect(_lowHealthWarnText.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(40f, 124f), new Vector2(260f, 146f));
             _lowHealthWarnText.gameObject.SetActive(false);
+
+            // Bottom-left Tactical Stim / Heal Syringe Slot (sits cleanly beside VitalsCluster)
+            var stimSlot = CreatePanel(_hudRoot.transform, "StimSlot", new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(384f, 36f), new Vector2(458f, 118f), Palette.WithAlpha(Palette.CodBgDeep, 0.72f));
+            stimSlot.raycastTarget = false;
+
+            _stimFill = CreatePanel(stimSlot.transform, "StimFill", Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f), Palette.WithAlpha(Palette.CodSuccess, 0.16f));
+            _stimFill.type = UnityEngine.UI.Image.Type.Filled;
+            _stimFill.fillMethod = UnityEngine.UI.Image.FillMethod.Vertical;
+            _stimFill.fillAmount = 1f;
+            _stimFill.raycastTarget = false;
+
+            _stimBorder = CreateSlicedImage(stimSlot.transform, "StimBorder", TacticalUiSprites.BevelFrame, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodSuccess, 0.72f));
+
+            CreateKeycap(stimSlot.transform, "KeyH", "H", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(5f, -21f), new Vector2(25f, -5f));
+
+            _stimIcon = CreateImage(stimSlot.transform, "StimIcon", TacticalUiSprites.SyringeIcon,
+                new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.56f), new Vector2(-18f, -18f), new Vector2(18f, 18f), Palette.CodTextPrimary);
+            _stimIcon.preserveAspect = true;
+
+            _stimStatusText = CreateText(stimSlot.transform, "StimStatus", "READY", 11, TextAlignmentOptions.Center, Palette.CodSuccess, true, 1.4f);
+            SetRect(_stimStatusText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0.28f), Vector2.zero, new Vector2(0f, 2f));
 
             // Bottom-right: Dynamic Weapon Loadout Strip (right-aligned)
             _slotBgs = new UnityEngine.UI.Image[6];
@@ -1081,6 +1165,7 @@ namespace Revoker
                 ("ALT", "Prone", 36f),
                 ("Q / E", "Lean", 44f),
                 ("F", "Melee", 24f),
+                ("H", "Heal Stim", 24f),
                 ("RMB", "Aim / Scope", 40f)
             };
 
@@ -2536,7 +2621,7 @@ namespace Revoker
                 ("Q / E", "Tactical Lean"),
                 ("SPACE", "Jump / Mantle"),
                 ("F", "Melee / Takedown"),
-                ("R / Z", "Reload / Zoom")
+                ("H / X", "Heal Syringe")
             };
 
             for (int i = 0; i < binds.Length; i++)

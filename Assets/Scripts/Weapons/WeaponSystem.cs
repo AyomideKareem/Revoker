@@ -28,6 +28,12 @@ namespace Revoker
         public float swayAmount = 0.008f;
         public float knifeIdleTriggerSeconds = 7f;
 
+        [Header("Tactical Heal Syringe")]
+        public GameObject healSyringePrefab;
+        public float syringeHealAmount = 55f;
+        public float syringeHealDuration = 1.15f;
+        public float syringeCooldown = 16f;
+
         class RuntimeWeapon
         {
             public WeaponDefinition def;
@@ -68,6 +74,20 @@ namespace Revoker
         Transform _quickKnifeArmPivot;
         Transform _quickKnifeBladePivot;
         WeaponDefinition _knifeDef;
+        GameObject _syringeRigRoot;
+        Transform _syringeArmPivot;
+        Transform _syringeItemPivot;
+        Animator _syringeAnimator;
+        GameObject _climbRigRoot;
+        Transform _climbArmPivot;
+        Animator _climbAnimator;
+        Coroutine _climbRoutine;
+        Vector3 _jumpWepPos;
+        Vector3 _jumpWepRot;
+        bool _isUsingSyringe;
+        float _syringeCooldownTimer;
+        Coroutine _syringeRoutine;
+        Coroutine _healOverTimeRoutine;
         bool _firstPersonVisible = true;
         float _scopeBlend;
         bool _isHighZoom;
@@ -81,6 +101,8 @@ namespace Revoker
 
         static readonly Vector3 KnifeGripLocalPos = new Vector3(0.00f, -0.04f, -0.02f);
         static readonly Quaternion KnifeGripLocalRot = Quaternion.Euler(0f, -35f, 18f);
+        static readonly Vector3 SyringeGripLocalPos = new Vector3(0.01f, -0.02f, 0.01f);
+        static readonly Quaternion SyringeGripLocalRot = Quaternion.Euler(0f, -15f, -42f);
 
         public WeaponDefinition ActiveDefinition => _active?.def;
         public int ActiveIndex => _activeIndex;
@@ -104,6 +126,12 @@ namespace Revoker
         public float BreathRemaining01 => Mathf.Clamp01(_breathRemaining / MaxBreathSeconds);
         public float CurrentZoomFactor => IsSniperActive ? (baseFov / Mathf.Max(6f, _isHighZoom ? _active.def.scopeAltZoomFov : _active.def.scopeZoomFov)) : 1f;
         public float CurrentLookSensitivityMultiplier => IsScopedIn ? (_isHighZoom ? _active.def.scopeSensitivityMultiplier * 0.62f : _active.def.scopeSensitivityMultiplier) : (_isAiming ? 0.65f : 1f);
+        public bool IsUsingSyringe => _isUsingSyringe;
+        public float SyringeCooldownRemaining => Mathf.Max(0f, _syringeCooldownTimer);
+        public float SyringeCooldownDuration => syringeCooldown;
+        public float SyringeCooldownNormalized => syringeCooldown > 0.01f ? Mathf.Clamp01(1f - _syringeCooldownTimer / syringeCooldown) : 1f;
+        public bool IsSyringeReady => _syringeCooldownTimer <= 0.01f;
+        public bool CanUseSyringe => !_isUsingSyringe && !_isMeleeSwinging && IsSyringeReady && player != null && player.CurrentHealth < player.maxHealth - 0.5f;
 
         public void ForceScopeForVerification(bool scoped, bool highZoom = false)
         {
@@ -120,6 +148,7 @@ namespace Revoker
         public event Action<int, WeaponDefinition> WeaponSwitched;
         public event Action<int, int, bool> AmmoChanged;
         public event Action<bool> HitConfirmed;
+        public event Action SyringeInjected;
 
         void Awake()
         {
@@ -175,10 +204,111 @@ namespace Revoker
                 _quickKnifeArmPivot = qArms.transform;
                 _quickKnifeBladePivot = qBladePivot.transform;
             }
+
+            BuildHealSyringeRig();
+            BuildClimbArmsRig();
+        }
+
+        void BuildClimbArmsRig()
+        {
+            if (armsPrefab == null) return;
+            var cRoot = new GameObject("ClimbArmsRig");
+            cRoot.transform.SetParent(transform, false);
+            var cArms = Instantiate(armsPrefab, cRoot.transform, false);
+            cArms.name = "FP_Arms_Climb";
+            cArms.transform.localPosition = _knifeDef != null ? _knifeDef.armsLocalOffset : new Vector3(0.06f, -0.02f, -0.04f);
+            cArms.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+
+            var cArmature = cArms.transform.Find("Arms_Armature").gameObject;
+            if (!cArmature.TryGetComponent<Animator>(out var cAnim))
+                cAnim = cArmature.AddComponent<Animator>();
+            if (_knifeDef != null && _knifeDef.armsController != null)
+                cAnim.runtimeAnimatorController = _knifeDef.armsController;
+            else if (loadout.Count > 0 && loadout[0] != null)
+                cAnim.runtimeAnimatorController = loadout[0].armsController;
+            cAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+            foreach (var r in cArms.GetComponentsInChildren<Renderer>(true))
+            {
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+            }
+            AttachTacticalWristGear(cArmature.transform);
+
+            cRoot.SetActive(false);
+            _climbRigRoot = cRoot;
+            _climbArmPivot = cArms.transform;
+            _climbAnimator = cAnim;
+        }
+
+        void BuildHealSyringeRig()
+        {
+            if (armsPrefab == null) return;
+            var prefab = healSyringePrefab != null ? healSyringePrefab : Resources.Load<GameObject>("Items/HealSyringe");
+            if (prefab == null) return;
+
+            var sRoot = new GameObject("HealSyringeRig");
+            sRoot.transform.SetParent(transform, false);
+            var sArms = Instantiate(armsPrefab, sRoot.transform, false);
+            sArms.name = "FP_Arms_Syringe";
+            Vector3 basePos = _knifeDef != null
+                ? _knifeDef.armsLocalOffset
+                : (loadout.Count > 0 && loadout[0] != null ? loadout[0].armsLocalOffset : new Vector3(0f, -1.48f, 0f));
+            sArms.transform.localPosition = basePos;
+            sArms.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+
+            var sArmature = sArms.transform.Find("Arms_Armature").gameObject;
+            if (!sArmature.TryGetComponent<Animator>(out var sAnim))
+                sAnim = sArmature.AddComponent<Animator>();
+            if (_knifeDef != null && _knifeDef.armsController != null)
+                sAnim.runtimeAnimatorController = _knifeDef.armsController;
+            else if (loadout.Count > 0 && loadout[0] != null)
+                sAnim.runtimeAnimatorController = loadout[0].armsController;
+            sAnim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+            foreach (var r in sArms.GetComponentsInChildren<Renderer>(true))
+            {
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+            }
+            AttachTacticalWristGear(sArmature.transform);
+
+            var sHandR = sArmature.GetComponentsInChildren<Transform>(true).First(t => t.name == "hand_item_r");
+            var sPivot = new GameObject("SyringeGripPivot");
+            sPivot.transform.SetParent(sHandR, false);
+            sPivot.transform.localPosition = SyringeGripLocalPos;
+            sPivot.transform.localRotation = SyringeGripLocalRot;
+
+            var sInst = Instantiate(prefab, sPivot.transform, false);
+            sInst.name = "HealSyringeModel";
+            sInst.transform.localPosition = Vector3.zero;
+            sInst.transform.localRotation = Quaternion.identity;
+            sInst.transform.localScale = Vector3.one * 1.35f;
+            foreach (var r in sInst.GetComponentsInChildren<Renderer>(true))
+                r.shadowCastingMode = ShadowCastingMode.Off;
+
+            var sLight = sInst.AddComponent<Light>();
+            sLight.type = LightType.Point;
+            sLight.color = new Color(0.20f, 0.92f, 0.65f);
+            sLight.range = 0.85f;
+            sLight.intensity = 1.2f;
+
+            sRoot.SetActive(false);
+            _syringeRigRoot = sRoot;
+            _syringeArmPivot = sArms.transform;
+            _syringeItemPivot = sPivot.transform;
+            _syringeAnimator = sAnim;
         }
 
         void Start()
         {
+            if (player != null)
+            {
+                player.Jumped += OnPlayerJumped;
+                player.Landed += OnPlayerLanded;
+                player.VaultStarted += OnPlayerVaultStarted;
+            }
+
             if (_rigs.Count > 0)
             {
                 int idx = Mathf.Clamp(startingSlotIndex, 0, _rigs.Count - 1);
@@ -186,11 +316,130 @@ namespace Revoker
             }
         }
 
+        void OnDestroy()
+        {
+            if (player != null)
+            {
+                player.Jumped -= OnPlayerJumped;
+                player.Landed -= OnPlayerLanded;
+                player.VaultStarted -= OnPlayerVaultStarted;
+            }
+        }
+
+        void OnPlayerJumped()
+        {
+            _jumpWepPos += new Vector3(0f, -0.052f, -0.018f);
+            _jumpWepRot += new Vector3(0f, 0f, -6.5f);
+        }
+
+        void OnPlayerLanded(float impact)
+        {
+            _jumpWepPos += new Vector3(0f, -Mathf.Lerp(0.045f, 0.105f, impact), -0.025f * impact);
+            _jumpWepRot += new Vector3(Mathf.Lerp(2f, 5f, impact), 0f, Mathf.Lerp(5f, 11f, impact));
+        }
+
+        void OnPlayerVaultStarted(bool isHighMantle)
+        {
+            if (_isUsingSyringe) return;
+            CancelKnifeIdleTrick();
+            _isAiming = false;
+            _scopeBlend = 0f;
+            _forcedScope = false;
+            player?.SetScopeSway(0f, 0f);
+            if (_climbRoutine != null) StopCoroutine(_climbRoutine);
+            _climbRoutine = StartCoroutine(ClimbAnimationCoroutine(isHighMantle));
+        }
+
+        IEnumerator ClimbAnimationCoroutine(bool isHighMantle)
+        {
+            if (_active?.root != null)
+            {
+                Transform wt = _active.root.transform;
+                Vector3 wStart = wt.localPosition;
+                Vector3 wDip = wStart + new Vector3(0f, -0.24f, -0.05f);
+                for (float t = 0f; t < 0.07f; t += Time.deltaTime)
+                {
+                    wt.localPosition = Vector3.Lerp(wStart, wDip, t / 0.07f);
+                    yield return null;
+                }
+                _active.root.SetActive(false);
+                wt.localPosition = Vector3.zero;
+            }
+
+            bool hasRig = _climbRigRoot != null && _climbArmPivot != null;
+            if (hasRig)
+            {
+                _climbRigRoot.SetActive(_firstPersonVisible);
+                _climbAnimator?.Rebind();
+                _climbAnimator?.Update(0f);
+            }
+
+            Vector3 basePos = _knifeDef != null ? _knifeDef.armsLocalOffset : new Vector3(0.06f, -0.02f, -0.04f);
+            Vector3 enterPos = basePos + new Vector3(0.02f, -0.18f, -0.04f);
+            Vector3 grabPos = basePos + new Vector3(-0.02f, isHighMantle ? 0.17f : 0.12f, 0.10f);
+            Vector3 pullPos = basePos + new Vector3(-0.02f, -0.11f, 0.02f);
+            Vector3 exitPos = basePos + new Vector3(0.02f, -0.24f, -0.06f);
+
+            Quaternion enterRot = Quaternion.Euler(0f, 90f, 14f);
+            Quaternion grabRot = Quaternion.Euler(0f, 90f, isHighMantle ? -22f : -16f);
+            Quaternion pullRot = Quaternion.Euler(0f, 90f, 14f);
+            Quaternion exitRot = Quaternion.Euler(0f, 90f, 26f);
+
+            while (player != null && player.IsVaulting)
+            {
+                float p = player.VaultProgress;
+                if (hasRig)
+                {
+                    if (p < 0.28f)
+                    {
+                        float k = EaseSmooth(p / 0.28f);
+                        _climbArmPivot.localPosition = Vector3.Lerp(enterPos, grabPos, k);
+                        _climbArmPivot.localRotation = Quaternion.Slerp(enterRot, grabRot, k);
+                    }
+                    else if (p < 0.72f)
+                    {
+                        float k = EaseSmooth((p - 0.28f) / 0.44f);
+                        _climbArmPivot.localPosition = Vector3.Lerp(grabPos, pullPos, k);
+                        _climbArmPivot.localRotation = Quaternion.Slerp(grabRot, pullRot, k);
+                    }
+                    else
+                    {
+                        float k = EaseSmooth((p - 0.72f) / 0.28f);
+                        _climbArmPivot.localPosition = Vector3.Lerp(pullPos, exitPos, k);
+                        _climbArmPivot.localRotation = Quaternion.Slerp(pullRot, exitRot, k);
+                    }
+                }
+                yield return null;
+            }
+
+            if (_climbRigRoot != null)
+                _climbRigRoot.SetActive(false);
+
+            if (!_isUsingSyringe && _active?.root != null)
+            {
+                _active.root.SetActive(true);
+                ApplyViewVisibility(_active);
+                Transform wt = _active.root.transform;
+                Vector3 wLow = new Vector3(0f, -0.20f, -0.05f);
+                for (float t = 0f; t < 0.16f; t += Time.deltaTime)
+                {
+                    float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / 0.16f), 3f);
+                    wt.localPosition = Vector3.Lerp(wLow, Vector3.zero, k);
+                    yield return null;
+                }
+                wt.localPosition = Vector3.zero;
+            }
+            _climbRoutine = null;
+        }
+
         void Update()
         {
             if (GameLoop.Instance != null && GameLoop.Instance.State != RunState.Running)
                 return;
             if (_active == null) return;
+
+            if (_syringeCooldownTimer > 0f)
+                _syringeCooldownTimer = Mathf.Max(0f, _syringeCooldownTimer - Time.deltaTime);
 
             HandleSwitchInput();
             HandleAimAndFireInput();
@@ -431,9 +680,16 @@ namespace Revoker
 
         void HandleSwitchInput()
         {
+            if (_isUsingSyringe || (player != null && player.IsVaulting)) return;
+
             var kb = Keyboard.current;
             if (kb != null)
             {
+                if (kb.hKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame)
+                {
+                    TryUseHealSyringe();
+                    return;
+                }
                 if (kb.digit1Key.wasPressedThisFrame) SwitchTo(0);
                 else if (kb.digit2Key.wasPressedThisFrame) SwitchTo(1);
                 else if (kb.digit3Key.wasPressedThisFrame) SwitchTo(2);
@@ -537,6 +793,12 @@ namespace Revoker
 
         void HandleAimAndFireInput()
         {
+            if (_isUsingSyringe || (player != null && player.IsVaulting))
+            {
+                _isAiming = false;
+                return;
+            }
+
             var kb = Keyboard.current;
             var mouse = Mouse.current;
 
@@ -1004,21 +1266,193 @@ namespace Revoker
 
         public void TryStartReload()
         {
-            if (_active == null || _active.def.isMelee || _isReloading || _active.currentAmmo >= _active.def.magazineSize || _active.reserveAmmo <= 0)
+            if (_active == null || _active.def.isMelee || _isReloading || _isUsingSyringe || _active.currentAmmo >= _active.def.magazineSize || _active.reserveAmmo <= 0)
                 return;
             _reloadRoutine = StartCoroutine(ReloadCoroutine());
         }
 
-        public void AddAmmoToActiveOrAll(int amount)
+        public bool TryUseHealSyringe()
         {
-            if (_active == null) return;
-            _active.reserveAmmo += amount;
-            for (int i = 0; i < _rigs.Count; i++)
+            if (!CanUseSyringe) return false;
+
+            if (_reloadRoutine != null)
             {
-                if (i != _activeIndex)
-                    _rigs[i].reserveAmmo += Mathf.Max(4, _rigs[i].def.pickupAmmoAmount / 2);
+                StopCoroutine(_reloadRoutine);
+                _reloadRoutine = null;
+                _isReloading = false;
+                _reloadProgress = 0f;
+                if (_active != null) AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, false);
             }
-            AmmoChanged?.Invoke(_active.currentAmmo, _active.reserveAmmo, _isReloading);
+            CancelKnifeIdleTrick();
+            _isAiming = false;
+            _scopeBlend = 0f;
+            _forcedScope = false;
+            player?.SetScopeSway(0f, 0f);
+
+            _syringeCooldownTimer = syringeCooldown;
+            if (_syringeRoutine != null) StopCoroutine(_syringeRoutine);
+            _syringeRoutine = StartCoroutine(HealSyringeCoroutine());
+            return true;
+        }
+
+        IEnumerator HealSyringeCoroutine()
+        {
+            _isUsingSyringe = true;
+
+            // Smoothly stow active weapon downward out of frame (0.11s)
+            if (_active?.root != null)
+            {
+                Transform wt = _active.root.transform;
+                Vector3 wStart = wt.localPosition;
+                Vector3 wStow = wStart + new Vector3(0f, -0.26f, -0.06f);
+                for (float t = 0f; t < 0.11f; t += Time.deltaTime)
+                {
+                    float k = Mathf.Clamp01(t / 0.11f);
+                    wt.localPosition = Vector3.Lerp(wStart, wStow, k * k);
+                    yield return null;
+                }
+                _active.root.SetActive(false);
+                wt.localPosition = Vector3.zero;
+            }
+
+            bool hasRig = _syringeRigRoot != null && _syringeArmPivot != null;
+            if (hasRig)
+            {
+                _syringeRigRoot.SetActive(_firstPersonVisible);
+                _syringeAnimator?.Rebind();
+                _syringeAnimator?.Update(0f);
+            }
+
+            Vector3 basePos = _knifeDef != null
+                ? _knifeDef.armsLocalOffset
+                : new Vector3(0.06f, -0.02f, -0.04f);
+
+            // Clean reverse-grip torso-stab poses (FP_Arms faces local -X, so +X points back at chest)
+            Vector3 startPos = basePos + new Vector3(0.05f, -0.18f, -0.04f);
+            Vector3 cockPos = basePos + new Vector3(-0.02f, 0.14f, 0.05f);
+            Vector3 stabPos = basePos + new Vector3(-0.08f, -0.02f, -0.11f);
+            Vector3 pressPos = stabPos + new Vector3(-0.01f, -0.018f, -0.018f);
+
+            Quaternion startRot = Quaternion.Euler(0f, 92f, 12f);
+            Quaternion cockRot = Quaternion.Euler(-4f, 86f, -12f);
+            Quaternion stabRot = Quaternion.Euler(-6f, 80f, 8f);
+            Quaternion stabItemRot = SyringeGripLocalRot * Quaternion.Euler(0f, -8f, -12f);
+
+            // Beat 1: Draw & Cock Back — needle aimed down-and-back at torso (0.22s)
+            GameAudio.Instance?.PlaySyringeDraw();
+            for (float t = 0f; t < 0.22f; t += Time.deltaTime)
+            {
+                float k = EaseSmooth(t / 0.22f);
+                if (hasRig)
+                {
+                    _syringeArmPivot.localPosition = Vector3.Lerp(startPos, cockPos, k);
+                    _syringeArmPivot.localRotation = Quaternion.Slerp(startRot, cockRot, k);
+                    if (_syringeItemPivot != null)
+                    {
+                        _syringeItemPivot.localPosition = SyringeGripLocalPos;
+                        _syringeItemPivot.localRotation = SyringeGripLocalRot;
+                    }
+                }
+                yield return null;
+            }
+
+            // Beat 2: Fast, Decisive Torso Stab (0.11s)
+            for (float t = 0f; t < 0.11f; t += Time.deltaTime)
+            {
+                float k = Mathf.Clamp01(t / 0.11f);
+                float punch = k * k * k;
+                if (hasRig)
+                {
+                    _syringeArmPivot.localPosition = Vector3.Lerp(cockPos, stabPos, punch);
+                    _syringeArmPivot.localRotation = Quaternion.Slerp(cockRot, stabRot, punch);
+                    if (_syringeItemPivot != null)
+                        _syringeItemPivot.localRotation = Quaternion.Slerp(SyringeGripLocalRot, stabItemRot, punch);
+                }
+                yield return null;
+            }
+
+            // Impact Frame: chest thump + pneumatic hiss, downward camera punch, bio-heal pulse, smooth heal ramp
+            GameAudio.Instance?.PlaySyringeInject();
+            SyringeInjected?.Invoke();
+            player?.AddRecoilKick(-0.45f, -3.0f);
+            if (_healOverTimeRoutine != null) StopCoroutine(_healOverTimeRoutine);
+            _healOverTimeRoutine = StartCoroutine(HealOverTimeCoroutine(syringeHealAmount, syringeHealDuration));
+
+            // Beat 3: Steady Planted Hold & Smooth Thumb Plunger Press (0.42s — ZERO jitter)
+            for (float t = 0f; t < 0.42f; t += Time.deltaTime)
+            {
+                float k = EaseSmooth(t / 0.42f);
+                if (hasRig)
+                {
+                    _syringeArmPivot.localPosition = Vector3.Lerp(stabPos, pressPos, k);
+                    _syringeArmPivot.localRotation = stabRot;
+                }
+                yield return null;
+            }
+
+            // Beat 4: Clean Pull-Out & Smooth Weapon Re-Ready (0.16s withdraw + 0.18s weapon raise)
+            for (float t = 0f; t < 0.16f; t += Time.deltaTime)
+            {
+                float k = EaseSmooth(t / 0.16f);
+                if (hasRig)
+                {
+                    _syringeArmPivot.localPosition = Vector3.Lerp(pressPos, startPos, k);
+                    _syringeArmPivot.localRotation = Quaternion.Slerp(stabRot, startRot, k);
+                }
+                yield return null;
+            }
+
+            if (_syringeItemPivot != null)
+            {
+                _syringeItemPivot.localPosition = SyringeGripLocalPos;
+                _syringeItemPivot.localRotation = SyringeGripLocalRot;
+            }
+            if (_syringeRigRoot != null)
+                _syringeRigRoot.SetActive(false);
+
+            if (_active?.root != null)
+            {
+                _active.root.SetActive(true);
+                ApplyViewVisibility(_active);
+                Transform wt = _active.root.transform;
+                Vector3 wLow = new Vector3(0f, -0.22f, -0.05f);
+                for (float t = 0f; t < 0.18f; t += Time.deltaTime)
+                {
+                    float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / 0.18f), 3f);
+                    wt.localPosition = Vector3.Lerp(wLow, Vector3.zero, k);
+                    yield return null;
+                }
+                wt.localPosition = Vector3.zero;
+            }
+
+            _isUsingSyringe = false;
+            _syringeRoutine = null;
+        }
+
+        IEnumerator HealOverTimeCoroutine(float totalHeal, float duration)
+        {
+            float dur = Mathf.Max(0.1f, duration);
+            float healed = 0f;
+            float elapsed = 0f;
+            while (elapsed < dur)
+            {
+                if (GameLoop.Instance != null && GameLoop.Instance.State != RunState.Running)
+                    yield break;
+                if (player == null || player.CurrentHealth <= 0f)
+                    yield break;
+
+                float dt = Time.deltaTime;
+                elapsed += dt;
+                float targetHealed = totalHeal * Mathf.Clamp01(elapsed / dur);
+                float step = targetHealed - healed;
+                if (step > 0f)
+                {
+                    player.Heal(step);
+                    healed += step;
+                }
+                yield return null;
+            }
+            _healOverTimeRoutine = null;
         }
 
         IEnumerator ReloadCoroutine()
@@ -1130,6 +1564,15 @@ namespace Revoker
 
             _spreadKick = Mathf.MoveTowards(_spreadKick, 0f, Time.deltaTime * 3.8f);
             _recoilOffset = Vector3.Lerp(_recoilOffset, Vector3.zero, Time.deltaTime * 18f);
+            _jumpWepPos = Vector3.Lerp(_jumpWepPos, Vector3.zero, Time.deltaTime * 11f);
+            _jumpWepRot = Vector3.Lerp(_jumpWepRot, Vector3.zero, Time.deltaTime * 11f);
+
+            float airLagY = (player != null && !player.IsGrounded && !player.IsVaulting)
+                ? Mathf.Clamp(-player.VerticalVelocity * 0.0042f, -0.045f, 0.050f)
+                : 0f;
+            float jumpAtten = _isAiming ? 0.25f : 1f;
+            Vector3 jumpOffset = (_jumpWepPos + new Vector3(0f, airLagY, 0f)) * jumpAtten;
+            Quaternion jumpRot = Quaternion.Euler(_jumpWepRot * jumpAtten);
 
             float speedN = player != null && player.IsGrounded ? player.NormalizedSpeed : 0f;
             _active.armsAnimator?.SetFloat("Speed", speedN);
@@ -1171,7 +1614,8 @@ namespace Revoker
                 if (cam != null && _capturedNearClip && Mathf.Abs(cam.nearClipPlane - _defaultNearClip) > 0.001f)
                     cam.nearClipPlane = _defaultNearClip;
                 rigT.localScale = Vector3.one;
-                rigT.localPosition = Vector3.Lerp(rigT.localPosition, sway + bob + _recoilOffset, Time.deltaTime * 18f);
+                rigT.localPosition = Vector3.Lerp(rigT.localPosition, sway + bob + _recoilOffset + jumpOffset, Time.deltaTime * 18f);
+                rigT.localRotation = Quaternion.Slerp(rigT.localRotation, jumpRot, Time.deltaTime * 16f);
             }
         }
 

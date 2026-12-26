@@ -88,11 +88,18 @@ namespace Revoker
         public float StanceRecoilMultiplier => IsProne ? 0.60f : (_isCrouching ? 0.82f : 1f);
         public float StanceSwayMultiplier => IsProne ? 0.35f : (_isCrouching ? 0.72f : 1f);
         public float CurrentLean => _leanCurrent;
+        public bool IsVaulting => _isVaulting;
+        public bool IsHighMantle => _isHighMantle;
+        public float VaultProgress => _isVaulting ? Mathf.Clamp01(_vaultTimer) : 0f;
+        public float VerticalVelocity => _verticalVel;
         public Vector2 LastLookDelta { get; private set; }
         public string ActiveStuntLabel => _stuntBadgeTimer > 0f ? _stuntLabel : (_isSliding ? "SLIDE" : "");
 
         public event Action<float, float> HealthChanged;
         public event Action Damaged;
+        public event Action Jumped;
+        public event Action<float> Landed;
+        public event Action<bool> VaultStarted;
 
         CharacterController _body;
         Vector3 _horizontalVel;
@@ -132,10 +139,20 @@ namespace Revoker
 
         // Vault / Mantle state
         bool _isVaulting;
+        bool _isHighMantle;
+        bool _vaultHeavePlayed;
+        bool _vaultLandPlayed;
         float _vaultTimer;
-        float _vaultDuration = 0.22f;
+        float _vaultDuration = 0.36f;
         Vector3 _vaultStart;
+        Vector3 _vaultLedgeApex;
         Vector3 _vaultTarget;
+
+        // Additive camera jump/climb animation channels
+        float _animPitch;
+        float _animRoll;
+        float _animPitchTarget;
+        float _animRollTarget;
 
         // Movement badge
         string _stuntLabel = "";
@@ -205,6 +222,8 @@ namespace Revoker
                 if (_isThirdPerson) _cam.cullingMask |= mask;
                 else _cam.cullingMask &= ~mask;
             }
+            if (bodyController != null)
+                bodyController.SetLayerRecursive(playerBodyLayer);
             if (weaponSystem != null)
                 weaponSystem.SetFirstPersonVisible(!_isThirdPerson);
         }
@@ -370,8 +389,15 @@ namespace Revoker
             bool grounded = _body.isGrounded;
             if (grounded)
             {
-                if (!_wasGrounded && _verticalVel < -4f)
-                    _landingDip = Mathf.Clamp(-_verticalVel * 0.012f, 0.04f, 0.14f);
+                if (!_wasGrounded && _verticalVel < -3.2f)
+                {
+                    float impact = Mathf.Clamp01((-_verticalVel - 3.2f) / 13f);
+                    _landingDip = Mathf.Lerp(0.055f, 0.19f, impact);
+                    _animPitch += Mathf.Lerp(2.2f, 6.2f, impact);
+                    _animRoll += (UnityEngine.Random.value > 0.5f ? 1f : -1f) * Mathf.Lerp(0.8f, 2.2f, impact);
+                    GameAudio.Instance?.PlayJumpLand(impact);
+                    Landed?.Invoke(impact);
+                }
                 _coyoteTimer = 0.13f;
             }
             else if (_coyoteTimer > 0f)
@@ -423,6 +449,7 @@ namespace Revoker
                             _jumpBufferTimer = 0f;
                             _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
                             _horizontalVel *= 1.06f;
+                            TriggerJumpFeedback();
                         }
                     }
                     else if (_slideTimer <= 0f || !crouchHeld)
@@ -519,6 +546,7 @@ namespace Revoker
                 _coyoteTimer = 0f;
                 _jumpBufferTimer = 0f;
                 _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
+                TriggerJumpFeedback();
             }
 
             if (!grounded && _verticalVel > 2.5f && !jumpHeld && !_hasScriptMove)
@@ -561,16 +589,24 @@ namespace Revoker
             return true;
         }
 
+        void TriggerJumpFeedback()
+        {
+            _animPitch = -2.2f;
+            _landingDip = 0.045f;
+            GameAudio.Instance?.PlayJumpTakeoff();
+            Jumped?.Invoke();
+        }
+
         bool TryStartVaultOrMantle()
         {
             int mask = ~(1 << playerBodyLayer);
             Vector3 lowOrigin = transform.position + Vector3.up * 0.65f;
-            if (!Physics.Raycast(lowOrigin, transform.forward, out var wallHit, 0.92f, mask, QueryTriggerInteraction.Ignore))
+            if (!Physics.Raycast(lowOrigin, transform.forward, out var wallHit, 0.96f, mask, QueryTriggerInteraction.Ignore))
                 return false;
             if (wallHit.collider.GetComponentInParent<EnemyTarget>() != null) return false;
 
             Vector3 highOrigin = transform.position + Vector3.up * 2.55f;
-            if (Physics.Raycast(highOrigin, transform.forward, 0.95f, mask, QueryTriggerInteraction.Ignore))
+            if (Physics.Raycast(highOrigin, transform.forward, 0.98f, mask, QueryTriggerInteraction.Ignore))
                 return false;
 
             Vector3 topProbe = wallHit.point + transform.forward * 0.38f + Vector3.up * 2.05f;
@@ -579,17 +615,34 @@ namespace Revoker
                 float heightGain = topHit.point.y - transform.position.y;
                 if (topHit.normal.y > 0.72f && heightGain >= 0.50f && heightGain <= 2.35f)
                 {
-                    bool isHighMantle = heightGain > 1.35f;
+                    // Ensure clear headroom on top of the ledge
+                    if (Physics.SphereCast(topHit.point + Vector3.up * 0.45f, 0.28f, Vector3.up, out _, 1.15f, mask, QueryTriggerInteraction.Ignore))
+                        return false;
+
+                    _isHighMantle = heightGain > 1.20f;
                     _isVaulting = true;
                     _isSliding = false;
                     _stance = PlayerStance.Standing;
                     _vaultTimer = 0f;
-                    _vaultDuration = isHighMantle ? 0.36f : 0.22f;
+                    _vaultDuration = _isHighMantle ? 0.54f : 0.36f;
                     _vaultStart = transform.position;
-                    _vaultTarget = topHit.point + Vector3.up * 0.08f + transform.forward * 0.40f;
+
+                    // Stage-1 apex stays horizontally clear in front of the obstacle face (ZERO no-clipping!)
+                    float clearance = (_body != null ? _body.radius : 0.36f) + 0.08f;
+                    Vector3 horizWallNormal = new Vector3(wallHit.normal.x, 0f, wallHit.normal.z);
+                    if (horizWallNormal.sqrMagnitude < 0.01f) horizWallNormal = -transform.forward;
+                    horizWallNormal.Normalize();
+                    Vector3 apexHoriz = wallHit.point + horizWallNormal * clearance;
+                    _vaultLedgeApex = new Vector3(apexHoriz.x, topHit.point.y + 0.06f, apexHoriz.z);
+
+                    _vaultTarget = topHit.point + Vector3.up * 0.06f + transform.forward * 0.46f;
                     _verticalVel = 0f;
-                    GameAudio.Instance?.PlayVault();
-                    SetStuntBadge(isHighMantle ? "MANTLE" : "VAULT", 0.55f);
+                    _vaultHeavePlayed = false;
+                    _vaultLandPlayed = false;
+
+                    GameAudio.Instance?.PlayLedgeGrab();
+                    VaultStarted?.Invoke(_isHighMantle);
+                    SetStuntBadge(_isHighMantle ? "MANTLE" : "VAULT", 0.65f);
                     return true;
                 }
             }
@@ -598,17 +651,58 @@ namespace Revoker
 
         void UpdateVault(float dt)
         {
-            _vaultTimer += dt / Mathf.Max(0.12f, _vaultDuration);
+            _vaultTimer += dt / Mathf.Max(0.18f, _vaultDuration);
             float t = Mathf.Clamp01(_vaultTimer);
-            float ease = 1f - Mathf.Pow(1f - t, 3f);
-            Vector3 next = Vector3.Lerp(_vaultStart, _vaultTarget, ease);
-            next.y += Mathf.Sin(t * Mathf.PI) * 0.22f;
+            Vector3 next;
+
+            if (t < 0.58f)
+            {
+                // Stage 1: Vertical pull-up clear of the obstacle face
+                float u = t / 0.58f;
+                float easeUp = 1f - Mathf.Pow(1f - u, 3f);
+                float horizX = Mathf.Lerp(_vaultStart.x, _vaultLedgeApex.x, easeUp);
+                float horizZ = Mathf.Lerp(_vaultStart.z, _vaultLedgeApex.z, easeUp);
+                float y = Mathf.Lerp(_vaultStart.y, _vaultLedgeApex.y, easeUp);
+                next = new Vector3(horizX, y, horizZ);
+
+                _animPitchTarget = (_isHighMantle ? 9.5f : 5.5f) * Mathf.Sin(u * Mathf.PI);
+                _animRollTarget = -(_isHighMantle ? 7.5f : 5.0f) * Mathf.Sin(u * Mathf.PI);
+
+                if (!_vaultHeavePlayed && t >= 0.22f)
+                {
+                    _vaultHeavePlayed = true;
+                    GameAudio.Instance?.PlayVault();
+                }
+            }
+            else
+            {
+                // Stage 2: Forward step-over & foot-plant onto top surface
+                float u = (t - 0.58f) / 0.42f;
+                float smooth = u * u * (3f - 2f * u);
+                next = Vector3.Lerp(_vaultLedgeApex, _vaultTarget, smooth);
+                next.y += Mathf.Sin(u * Mathf.PI) * 0.06f;
+
+                _animPitchTarget = 0f;
+                _animRollTarget = 3.2f * Mathf.Sin(u * Mathf.PI);
+
+                if (!_vaultLandPlayed && t >= 0.88f)
+                {
+                    _vaultLandPlayed = true;
+                    _landingDip = 0.065f;
+                    GameAudio.Instance?.PlayJumpLand(0.42f);
+                }
+            }
+
             _body.Move(next - transform.position);
+            UpdateHeadBob(0f);
+
             if (t >= 1f)
             {
                 _isVaulting = false;
+                _animPitchTarget = 0f;
+                _animRollTarget = 0f;
                 _verticalVel = 0f;
-                _horizontalVel = transform.forward * Mathf.Max(walkSpeed * 0.85f, _horizontalVel.magnitude);
+                _horizontalVel = transform.forward * Mathf.Max(walkSpeed * 0.78f, _horizontalVel.magnitude);
             }
         }
 
@@ -621,8 +715,16 @@ namespace Revoker
             float targetRoll = slideRoll + leanRoll + strafeRoll;
             _cameraRoll = Mathf.Lerp(_cameraRoll, targetRoll, dt * 12f);
 
+            if (!_isVaulting)
+            {
+                _animPitchTarget = 0f;
+                _animRollTarget = 0f;
+            }
+            _animPitch = Mathf.Lerp(_animPitch, _animPitchTarget, dt * 11f);
+            _animRoll = Mathf.Lerp(_animRoll, _animRollTarget, dt * 11f);
+
             if (cameraPivot != null)
-                cameraPivot.localRotation = Quaternion.Euler(_pitch + _scopeSwayPitch, _scopeSwayYaw, _cameraRoll);
+                cameraPivot.localRotation = Quaternion.Euler(_pitch + _scopeSwayPitch + _animPitch, _scopeSwayYaw, _cameraRoll + _animRoll);
 
             float targetFovBonus = 0f;
             if (_isSliding) targetFovBonus = 7f;

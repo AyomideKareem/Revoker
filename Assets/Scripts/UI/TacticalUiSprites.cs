@@ -25,6 +25,7 @@ namespace Revoker
         static Sprite _hexXp;
         static Sprite _chevronRight;
         static Sprite _targetDiamond;
+        static Sprite _syringeIcon;
 
         public static Sprite Solid => _solid != null ? _solid : (_solid = CreateSolid());
         public static Sprite ScrimLeftToRight => _scrimLeftToRight != null ? _scrimLeftToRight : (_scrimLeftToRight = CreateHorizontalGradient(128, true, false));
@@ -43,6 +44,7 @@ namespace Revoker
         public static Sprite HexXpIcon => _hexXp != null ? _hexXp : (_hexXp = CreateHexIcon());
         public static Sprite ChevronRightIcon => _chevronRight != null ? _chevronRight : (_chevronRight = CreateChevronIcon());
         public static Sprite TargetDiamondIcon => _targetDiamond != null ? _targetDiamond : (_targetDiamond = CreateDiamondIcon());
+        public static Sprite SyringeIcon => _syringeIcon != null ? _syringeIcon : (_syringeIcon = CreateSyringeIcon());
 
         static Sprite CreateSolid()
         {
@@ -325,6 +327,21 @@ namespace Revoker
         static Sprite CreateDiamondIcon()
         {
             return RasterizeSdf(32, p => (Mathf.Abs(p.x) + Mathf.Abs(p.y)) - 0.72f);
+        }
+
+        static Sprite CreateSyringeIcon()
+        {
+            return RasterizeSdf(48, p =>
+            {
+                // Rotate 45 deg so syringe sits cleanly along diagonal
+                Vector2 q = new Vector2((p.x + p.y) * 0.7071f, (-p.x + p.y) * 0.7071f);
+                float barrel = SdCapsule(q, new Vector2(-0.32f, 0f), new Vector2(0.28f, 0f), 0.16f);
+                float needle = SdCapsule(q, new Vector2(0.28f, 0f), new Vector2(0.84f, 0f), 0.042f);
+                float plungerStem = SdCapsule(q, new Vector2(-0.74f, 0f), new Vector2(-0.32f, 0f), 0.065f);
+                float plungerCap = SdCapsule(q, new Vector2(-0.74f, -0.22f), new Vector2(-0.74f, 0.22f), 0.055f);
+                float flange = SdCapsule(q, new Vector2(-0.34f, -0.28f), new Vector2(-0.34f, 0.28f), 0.055f);
+                return Mathf.Min(barrel, Mathf.Min(needle, Mathf.Min(plungerStem, Mathf.Min(plungerCap, flange))));
+            });
         }
     }
 }
