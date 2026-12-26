@@ -105,12 +105,13 @@ namespace Revoker
             _squadIntel[squad] = new SquadIntel { lastKnownPos = playerPos, lastSeenTime = Time.time };
 
             Vector3 origin = spotter != null ? spotter.transform.position : playerPos;
+            float squadRadius = (spotter != null && spotter.isSniperDuelist) ? 68f : 24f;
             for (int i = 0; i < _members.Count; i++)
             {
                 var m = _members[i];
                 if (m == null || !m.IsAlive || m == spotter) continue;
                 float d = Vector3.Distance(m.transform.position, origin);
-                bool sameSquadNear = m.squadId == squad && d <= 24f;
+                bool sameSquadNear = m.squadId == squad && d <= squadRadius;
                 bool vocalShoutNear = d <= 14f;
                 if (sameSquadNear || vocalShoutNear)
                     m.ReceiveSquadAlert(playerPos, isDirectCombatShout: true);
@@ -123,14 +124,15 @@ namespace Revoker
             {
                 var m = _members[i];
                 if (m == null || !m.IsAlive) continue;
+                float effectiveRadius = m.isSniperDuelist ? Mathf.Max(hearRadius, 90f) : hearRadius;
                 float dist = Vector3.Distance(m.transform.position, shotPos);
-                if (dist > hearRadius) continue;
+                if (dist > effectiveRadius) continue;
 
                 // Walls muffle gunfire hearing radius
                 Vector3 ear = m.transform.position + Vector3.up * 1.5f;
                 Vector3 delta = shotPos - ear;
                 bool occluded = dist > 2f && Physics.Raycast(ear, delta.normalized, dist - 0.5f, ~0, QueryTriggerInteraction.Ignore);
-                if (occluded && dist > hearRadius * 0.62f) continue;
+                if (occluded && dist > effectiveRadius * 0.62f) continue;
 
                 m.ReceiveSquadAlert(shotPos, isDirectCombatShout: false);
             }

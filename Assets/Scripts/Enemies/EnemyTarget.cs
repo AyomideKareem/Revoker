@@ -77,6 +77,11 @@ namespace Revoker
         public Vector3 patrolAxis = Vector3.right;
         public float passiveMoveSpeed = 2.6f;
 
+        [Header("Sniper Duel Mode")]
+        public bool isSniperDuelist;
+        public float sniperAimTime = 1.75f;
+        public float sniperPostShotDuckTime = 1.15f;
+
         [Header("Rig References")]
         public Transform visualRoot;
         public Transform coreVisual;
@@ -128,6 +133,13 @@ namespace Revoker
         MaterialPropertyBlock _flashBlock;
         Coroutine _flashRoutine;
         readonly RaycastHit[] _losHits = new RaycastHit[16];
+
+        GameObject _sniperGlintGo;
+        Renderer _sniperGlintRenderer;
+        LineRenderer _sniperLaser;
+        float _sniperAimProgress;
+        float _sniperDuckTimer;
+        Vector3 _sniperLaserAimPoint;
 
         public void ApplyRoleProfile(EnemyRole assignedRole)
         {
@@ -198,6 +210,50 @@ namespace Revoker
             _flashBlock = new MaterialPropertyBlock();
 
             if (muzzleFlash != null) muzzleFlash.gameObject.SetActive(false);
+            if (isSniperDuelist) BuildSniperTelegraphRig();
+        }
+
+        void BuildSniperTelegraphRig()
+        {
+            var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit");
+
+            _sniperGlintGo = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            _sniperGlintGo.name = "SniperScopeGlint";
+            _sniperGlintGo.transform.SetParent(transform, false);
+            var glintCol = _sniperGlintGo.GetComponent<Collider>();
+            if (glintCol != null) Destroy(glintCol);
+            _sniperGlintRenderer = _sniperGlintGo.GetComponent<Renderer>();
+            if (_sniperGlintRenderer != null && shader != null)
+            {
+                var glintMat = new Material(shader);
+                glintMat.color = new Color(1f, 0.94f, 0.72f, 0.95f);
+                _sniperGlintRenderer.sharedMaterial = glintMat;
+                _sniperGlintRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                _sniperGlintRenderer.receiveShadows = false;
+            }
+            _sniperGlintGo.SetActive(false);
+
+            var laserGo = new GameObject("SniperLaser");
+            laserGo.transform.SetParent(transform, false);
+            _sniperLaser = laserGo.AddComponent<LineRenderer>();
+            _sniperLaser.positionCount = 2;
+            _sniperLaser.useWorldSpace = true;
+            _sniperLaser.startWidth = 0.026f;
+            _sniperLaser.endWidth = 0.012f;
+            _sniperLaser.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _sniperLaser.receiveShadows = false;
+            if (shader != null)
+                _sniperLaser.sharedMaterial = new Material(shader);
+            _sniperLaser.enabled = false;
+        }
+
+        void HideSniperTelegraph()
+        {
+            _sniperAimProgress = 0f;
+            if (_sniperGlintGo != null && _sniperGlintGo.activeSelf)
+                _sniperGlintGo.SetActive(false);
+            if (_sniperLaser != null && _sniperLaser.enabled)
+                _sniperLaser.enabled = false;
         }
 
         void OnEnable()
@@ -214,8 +270,20 @@ namespace Revoker
         void Start()
         {
             SquadCoordinator.Instance?.Register(this);
-            if (_gunAudio != null && _gunAudio.clip == null && GameAudio.Instance != null)
-                _gunAudio.clip = GameAudio.Instance.ShootClip;
+            if (_gunAudio != null && GameAudio.Instance != null)
+            {
+                if (isSniperDuelist && GameAudio.Instance.SniperCrackClip != null)
+                {
+                    _gunAudio.clip = GameAudio.Instance.SniperCrackClip;
+                    _gunAudio.spatialBlend = 0.82f;
+                    _gunAudio.maxDistance = 145f;
+                    _gunAudio.rolloffMode = AudioRolloffMode.Linear;
+                }
+                else if (_gunAudio.clip == null)
+                {
+                    _gunAudio.clip = GameAudio.Instance.ShootClip;
+                }
+            }
         }
 
         public void ReceiveSquadAlert(Vector3 position, bool isDirectCombatShout)
@@ -268,6 +336,8 @@ namespace Revoker
                 return;
             }
 
+            if (_sniperDuckTimer > 0f) _sniperDuckTimer -= dt;
+
             var player = GameLoop.Instance != null ? GameLoop.Instance.Player : null;
             bool hasSight = UpdatePerception(player, dt);
 
@@ -280,6 +350,75 @@ namespace Revoker
 
             UpdateFacingAndAnimation(player, hasSight, dt);
             UpdateCombat(player, hasSight, dt);
+            if (isSniperDuelist) UpdateSniperTelegraph(player, hasSight, dt);
+        }
+
+        void UpdateSniperTelegraph(FPSController player, bool hasSight, float dt)
+        {
+            bool active = canShoot && player != null && hasSight && _alertLevel == AlertLevel.Combat
+                && _sniperDuckTimer <= 0f && _state != TacticalState.ReloadCover
+                && _ammoInMag > 0 && !_isFiringBurst && _fireTimer <= sniperAimTime + 0.15f;
+
+            if (!active)
+            {
+                HideSniperTelegraph();
+                return;
+            }
+
+            float aimWindow = Mathf.Max(0.25f, sniperAimTime);
+            _sniperAimProgress = Mathf.Clamp01(1f - (_fireTimer / aimWindow));
+
+            Vector3 opticPos = GetSafeFireOrigin() + transform.forward * 0.36f + transform.right * 0.08f;
+            Vector3 desiredTarget = player.transform.position + Vector3.up * 1.12f;
+            if (_sniperLaser != null && !_sniperLaser.enabled)
+                _sniperLaserAimPoint = desiredTarget + transform.right * Random.Range(-1.2f, 1.2f);
+
+            float trackSpeed = Mathf.Lerp(4.5f, 12f, _sniperAimProgress);
+            _sniperLaserAimPoint = Vector3.Lerp(_sniperLaserAimPoint, desiredTarget, Mathf.Clamp01(dt * trackSpeed));
+
+            if (_sniperGlintGo != null)
+            {
+                if (!_sniperGlintGo.activeSelf) _sniperGlintGo.SetActive(true);
+                _sniperGlintGo.transform.position = opticPos;
+                var cam = Camera.main;
+                if (cam != null)
+                {
+                    _sniperGlintGo.transform.LookAt(cam.transform.position);
+                    float distToCam = Vector3.Distance(opticPos, cam.transform.position);
+                    float pulse = _sniperAimProgress > 0.72f ? (0.85f + 0.25f * Mathf.Sin(Time.time * 36f)) : 1f;
+                    float scale = Mathf.Clamp(distToCam * 0.012f, 0.24f, 1.15f) * (0.55f + 0.75f * _sniperAimProgress) * pulse;
+                    _sniperGlintGo.transform.localScale = Vector3.one * scale;
+                }
+            }
+
+            if (_sniperLaser != null)
+            {
+                if (!_sniperLaser.enabled) _sniperLaser.enabled = true;
+                Vector3 delta = _sniperLaserAimPoint - opticPos;
+                float dist = delta.magnitude;
+                Vector3 endPt = _sniperLaserAimPoint;
+                if (dist > 0.05f)
+                {
+                    int hits = Physics.RaycastNonAlloc(opticPos, delta / dist, _losHits, dist, ~0, QueryTriggerInteraction.Ignore);
+                    float bestDist = dist;
+                    for (int i = 0; i < hits; i++)
+                    {
+                        var h = _losHits[i];
+                        if (h.collider == null || h.collider.GetComponentInParent<EnemyTarget>() != null) continue;
+                        if (h.distance < bestDist)
+                        {
+                            bestDist = h.distance;
+                            endPt = h.point;
+                        }
+                    }
+                }
+
+                _sniperLaser.SetPosition(0, opticPos);
+                _sniperLaser.SetPosition(1, endPt);
+                Color laserCol = Color.Lerp(new Color(1f, 0.64f, 0.23f, 0.35f), new Color(1f, 0.14f, 0.14f, 0.85f), _sniperAimProgress);
+                _sniperLaser.startColor = laserCol;
+                _sniperLaser.endColor = new Color(laserCol.r, laserCol.g, laserCol.b, laserCol.a * 0.45f);
+            }
         }
 
         void LateUpdate()
@@ -334,7 +473,9 @@ namespace Revoker
                 _lastKnownPlayerPos = player.transform.position;
                 _lastDirectSightTime = Time.time;
 
-                float distFactor = dist < 6f ? 2.8f : (dist < 18f ? 0.90f : 0.42f);
+                float distFactor = isSniperDuelist
+                    ? (dist < 14f ? 1.8f : (dist < 45f ? 0.65f : 0.38f))
+                    : (dist < 6f ? 2.8f : (dist < 18f ? 0.90f : 0.42f));
                 float stealthMul = (player.IsCrouching || player.IsSliding) ? 0.55f : 1f;
                 float roleMul = role == EnemyRole.Marksman ? 1.3f : 1f;
                 _awareness = Mathf.Min(1f, _awareness + distFactor * stealthMul * roleMul * dt);
@@ -409,6 +550,14 @@ namespace Revoker
                 _state = hasCombatSight ? TacticalState.Engage : TacticalState.Search;
             }
 
+            // 1b. Sniper bolt-rechamber duck behind cover
+            if (isSniperDuelist && _sniperDuckTimer > 0f)
+            {
+                _isCrouching = true;
+                StopAgent();
+                return;
+            }
+
             // 2. Need reload -> seek cover
             if (_ammoInMag <= 0 && _alertLevel == AlertLevel.Combat)
             {
@@ -450,7 +599,8 @@ namespace Revoker
                 {
                     _state = TacticalState.Engage;
                     Vector3 side = transform.right * (Random.value > 0.5f ? 2.4f : -2.4f);
-                    if (NavMesh.SamplePosition(_spawnPos + side, out var hit, 3f, NavMesh.AllAreas))
+                    if (NavMesh.SamplePosition(_spawnPos + side, out var hit, 2.2f, NavMesh.AllAreas)
+                        && (!isSniperDuelist || Mathf.Abs(hit.position.y - _spawnPos.y) < 0.85f))
                         SetDestinationSafe(hit.position, moveSpeed);
                 }
                 else if (role == EnemyRole.Flanker && distToPlayer > 7f)
@@ -642,6 +792,7 @@ namespace Revoker
         IEnumerator FireBurstCoroutine(FPSController player)
         {
             _isFiringBurst = true;
+            if (isSniperDuelist) HideSniperTelegraph();
             int shots = Mathf.Min(burstCount, _ammoInMag);
             for (int i = 0; i < shots && IsAlive; i++)
             {
@@ -668,6 +819,7 @@ namespace Revoker
             }
 
             _fireTimer = fireCooldown + Random.Range(-0.3f, 0.45f);
+            if (isSniperDuelist) _sniperDuckTimer = sniperPostShotDuckTime;
             _isFiringBurst = false;
         }
 
@@ -812,6 +964,7 @@ namespace Revoker
         void Die(bool wasOneShot)
         {
             IsAlive = false;
+            HideSniperTelegraph();
             StopAllCoroutines();
             if (_flashRoutine != null) StopCoroutine(_flashRoutine);
             if (_renderers != null)

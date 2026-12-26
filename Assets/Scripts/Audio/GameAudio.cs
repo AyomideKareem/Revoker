@@ -44,7 +44,9 @@ namespace Revoker
         AudioSource _ambientSource;
 
         public AudioClip ShootClip => _shootClip;
+        public AudioClip SniperCrackClip => _sniperCrackClip;
         AudioClip _shootClip;
+        AudioClip _sniperCrackClip;
         AudioClip _hitClip;
         AudioClip _critClip;
         AudioClip _reloadClip;
@@ -190,6 +192,32 @@ namespace Revoker
             _jumpTakeoffClip = CreateToneEnvelope("SFX_JumpTakeoff", 0.11f, 120f, 210f, 0.42f, true);
             _jumpLandClip = CreateToneEnvelope("SFX_JumpLand", 0.13f, 130f, 38f, 0.78f, true);
             _ledgeGrabClip = CreateToneEnvelope("SFX_LedgeGrab", 0.09f, 240f, 75f, 0.65f, true);
+            _sniperCrackClip = CreateSniperCrackClip();
+        }
+
+        static AudioClip CreateSniperCrackClip()
+        {
+            int len = (int)(0.52f * SampleRate);
+            float[] data = new float[len];
+            var rng = new System.Random(509);
+            float lp = 0f;
+            float phase = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float sec = (float)i / SampleRate;
+                float t = (float)i / len;
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, white, 0.22f);
+
+                float crack = sec < 0.035f ? white * Mathf.Exp(-sec * 120f) * 0.95f : 0f;
+                float freq = Mathf.Lerp(115f, 38f, Mathf.Clamp01(sec / 0.16f));
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float boom = Mathf.Sin(phase) * Mathf.Exp(-sec * 18f) * 0.85f;
+                float echo = lp * Mathf.Exp(-sec * 6.2f) * 0.42f * (1f - t * 0.35f);
+
+                data[i] = Mathf.Clamp(crack + boom + echo, -0.95f, 0.95f);
+            }
+            return BuildClip("SFX_SniperCrack", data);
         }
 
         static AudioClip CreateSyringeInjectClip()

@@ -17,5 +17,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/SniperRange.unity
     guid: 699e3bd546611b04a8a4de559ff178ee
+  - enabled: 1
+    path: Assets/Scenes/SniperChaos.unity
+    guid: e7ced88e6fb6c1c44b6851d9f2c67172
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}

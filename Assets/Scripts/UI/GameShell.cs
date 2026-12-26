@@ -11,7 +11,7 @@ namespace Revoker
 {
     /// <summary>
     /// Call of Duty: Modern Warfare / Warzone inspired military-tactical UI shell:
-    /// Main Menu (3-Column Operator Lobby, Interactive Armory, Settings),
+    /// Main Menu (Minimal Action-Oriented Tactical Lobby, Interactive Armory, Settings),
     /// Gameplay HUD (Scrolling Degree Compass, Floating Scrim Telemetry, Stance & Segmented Vitals,
     /// Warzone Ammo & Dynamic Loadout Strip, 4-Spoke X-Hitmarker, Enemy Overhead Bars, Medal Banner),
     /// Tactical Pause Overlay, After-Action Report (AAR) End Screen, and Dual Sniper Scopes.
@@ -31,13 +31,11 @@ namespace Revoker
         GameObject _pauseRoot;
         GameObject _endRoot;
 
-        // Main Menu drawers, tabs & mission selector
+        // Main Menu drawers, tabs & operation selector
         GameObject _armoryDrawer;
         GameObject _settingsDrawer;
-        GameObject _lobbyOperatorTag;
         TextMeshProUGUI _sectorTitleText;
         TextMeshProUGUI _sectorIntelText;
-        TextMeshProUGUI _lobbyMissionDescText;
         TacticalButtonFX[] _navTabFx;
         TacticalButtonFX[] _modeRowFx;
         string _selectedScene = "Level1";
@@ -665,9 +663,11 @@ namespace Revoker
             CreatePanel(topLeft.transform, "LeftHairline", new Vector2(0f, 0.14f), new Vector2(0f, 0.86f), Vector2.zero, new Vector2(2f, 0f), Palette.CodAccent).raycastTarget = false;
 
             string lvlName = SceneManager.GetActiveScene().name.ToUpperInvariant();
-            string opLabel = lvlName == "SNIPERRANGE"
-                ? "SNIPER PLAYTEST RANGE"
-                : (lvlName == "LEVEL2" ? "DESERT BASE COMPOUND" : "KILLHOUSE CARGO YARD");
+            string opLabel = lvlName == "SNIPERCHAOS"
+                ? "OVERWATCH CANYON"
+                : (lvlName == "SNIPERRANGE"
+                    ? "SNIPER PLAYTEST RANGE"
+                    : (lvlName == "LEVEL2" ? "DESERT BASE COMPOUND" : "KILLHOUSE CARGO YARD"));
             _objectiveSectorText = CreateText(topLeft.transform, "SectorText", opLabel, 13, TextAlignmentOptions.MidlineLeft, Palette.CodGold, true, 2.0f);
             SetRect(_objectiveSectorText.rectTransform, new Vector2(0f, 0.56f), new Vector2(1f, 0.94f), new Vector2(16f, 0f), new Vector2(-12f, 0f));
 
@@ -972,7 +972,7 @@ namespace Revoker
         }
 
         // ============================================================
-        // 2. CALL OF DUTY MODERN WARFARE 2019 MAIN MENU (3-COLUMN LOBBY)
+        // 2. MINIMAL ACTION-ORIENTED TACTICAL MAIN MENU
         // ============================================================
         void BuildTitleScreen(Transform parent)
         {
@@ -981,83 +981,88 @@ namespace Revoker
             var rt = _titleRoot.AddComponent<RectTransform>();
             SetRect(rt, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            // Top Nav Bar over soft top-down gradient scrim (no heavy dark block!)
-            var topBar = CreateImage(_titleRoot.transform, "TopHeader", TacticalUiSprites.ScrimTopDown,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -72f), Vector2.zero,
-                Palette.WithAlpha(Palette.CodBgDeep, 0.78f));
-            CreatePanel(topBar.transform, "HeaderRule", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f), Palette.WithAlpha(Palette.CodBorderLight, 0.14f)).raycastTarget = false;
+            // Soft left-side atmospheric scrim so minimal left action stack pops over the desert outpost
+            var leftScrim = CreateImage(_titleRoot.transform, "LeftVignetteScrim", TacticalUiSprites.ScrimLeftToRight,
+                new Vector2(0f, 0f), new Vector2(0.38f, 1f), Vector2.zero, Vector2.zero,
+                Palette.WithAlpha(Palette.CodBgDeep, 0.56f));
+            leftScrim.raycastTarget = false;
 
-            var brand = CreateText(topBar.transform, "BrandTitle", "REVOKER", 26, TextAlignmentOptions.MidlineLeft, Palette.CodTextPrimary, true, 5.0f);
-            SetRect(brand.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(44f, 4f), new Vector2(220f, 0f));
+            // Minimal Top Nav Bar over soft top-down gradient scrim
+            var topBar = CreateImage(_titleRoot.transform, "TopHeader", TacticalUiSprites.ScrimTopDown,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -64f), Vector2.zero,
+                Palette.WithAlpha(Palette.CodBgDeep, 0.72f));
+            CreatePanel(topBar.transform, "HeaderRule", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f), Palette.WithAlpha(Palette.CodBorderLight, 0.12f)).raycastTarget = false;
+
+            var brand = CreateText(topBar.transform, "BrandTitle", "REVOKER", 26, TextAlignmentOptions.MidlineLeft, Palette.CodTextPrimary, true, 5.5f);
+            SetRect(brand.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(44f, 2f), new Vector2(214f, 0f));
+
+            var brandDiv = CreatePanel(topBar.transform, "BrandDiv", new Vector2(0f, 0.28f), new Vector2(0f, 0.72f), new Vector2(222f, 0f), new Vector2(223f, 0f), Palette.WithAlpha(Palette.CodBorderLight, 0.18f));
+            brandDiv.raycastTarget = false;
 
             // Interactive Nav Tabs with live selection state
             _navTabFx = new TacticalButtonFX[3];
-            _navTabFx[0] = CreateLobbyNavTab(topBar.transform, "TabPlay", "PLAY", 228f, 94f, true, () => SetActiveLobbyDrawer(0));
-            _navTabFx[1] = CreateLobbyNavTab(topBar.transform, "TabArmory", "ARMORY", 328f, 114f, false, () => SetActiveLobbyDrawer(_armoryDrawer.activeSelf ? 0 : 1));
-            _navTabFx[2] = CreateLobbyNavTab(topBar.transform, "TabSettings", "SETTINGS", 448f, 122f, false, () => SetActiveLobbyDrawer(_settingsDrawer.activeSelf ? 0 : 2));
+            _navTabFx[0] = CreateLobbyNavTab(topBar.transform, "TabPlay", "PLAY", 236f, 88f, true, () => SetActiveLobbyDrawer(0));
+            _navTabFx[1] = CreateLobbyNavTab(topBar.transform, "TabArmory", "ARMORY", 330f, 110f, false, () => SetActiveLobbyDrawer(_armoryDrawer.activeSelf ? 0 : 1));
+            _navTabFx[2] = CreateLobbyNavTab(topBar.transform, "TabSettings", "SETTINGS", 446f, 118f, false, () => SetActiveLobbyDrawer(_settingsDrawer.activeSelf ? 0 : 2));
 
-            // Compact Warm-Gold SEASON 01 emblem pill
-            var seasonPill = CreateSlicedImage(topBar.transform, "SeasonPill", TacticalUiSprites.KeycapPill,
-                new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(590f, -13f), new Vector2(706f, 13f), Palette.CodGold);
-            var seasonTxt = CreateText(seasonPill.transform, "SeasonTxt", "SEASON 01", 13, TextAlignmentOptions.Center, Palette.CodBgDeep, true, 2.0f);
-            SetRect(seasonTxt.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-
-            // Right operator status badge
-            var hexRank = CreateImage(topBar.transform, "RankHex", TacticalUiSprites.HexXpIcon,
-                new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-248f, -14f), new Vector2(-220f, 14f), Palette.CodGold);
-            hexRank.preserveAspect = true;
-            var rankNum = CreateText(hexRank.transform, "RankNum", "55", 12, TextAlignmentOptions.Center, Palette.CodTextPrimary, true, 0f);
-            SetRect(rankNum.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-
-            var topRight = CreateText(topBar.transform, "TopRightStatus", "TASK FORCE 141", 14, TextAlignmentOptions.MidlineLeft, Palette.CodTextPrimary, true, 2.2f);
-            SetRect(topRight.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-210f, 4f), new Vector2(-44f, 0f));
-
-            // Floating Diegetic Overhead Operator Nameplate above Nikto
-            var opTagGo = new GameObject("LobbyOperatorTag");
-            opTagGo.transform.SetParent(_titleRoot.transform, false);
-            var opTagRt = opTagGo.AddComponent<RectTransform>();
-            SetRect(opTagRt, new Vector2(0.5f, 0.78f), new Vector2(0.5f, 0.78f), new Vector2(-84f, -14f), new Vector2(84f, 14f));
-            var lvlBox = CreatePanel(opTagRt, "LvlBox", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(10f, -10f), new Vector2(36f, 10f), Palette.WithAlpha(Palette.CodAccent, 0.85f));
-            lvlBox.raycastTarget = false;
-            var lvlTxt = CreateText(lvlBox.transform, "Lvl", "55", 12, TextAlignmentOptions.Center, Palette.CodBgDeep, true, 0f);
-            SetRect(lvlTxt.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var opName = CreateText(opTagRt, "OpName", "NIKTO", 15, TextAlignmentOptions.MidlineLeft, Palette.CodGold, true, 2.6f);
-            SetRect(opName.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(44f, 0f), Vector2.zero);
-            _lobbyOperatorTag = opTagGo;
+            // Minimal top-right EXIT action
+            var exitBg = CreatePanel(topBar.transform, "ExitTopBtn", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-116f, 0f), new Vector2(-44f, 0f), new Color(0f, 0f, 0f, 0f));
+            var exitTopRule = CreatePanel(exitBg.transform, "TopBar", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(6f, -3f), new Vector2(-6f, 0f), Palette.WithAlpha(Palette.CodAlert, 0f));
+            exitTopRule.raycastTarget = false;
+            var exitTxt = CreateText(exitBg.transform, "Txt", "EXIT", 14, TextAlignmentOptions.Center, Palette.CodTextSecondary, true, 2.2f);
+            SetRect(exitTxt.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, 2f), Vector2.zero);
+            var exitBtn = exitBg.gameObject.AddComponent<UnityEngine.UI.Button>();
+            exitBtn.transition = Selectable.Transition.None;
+            exitBtn.onClick.AddListener(() =>
+            {
+                GameAudio.Instance?.PlayUiClick();
+                Application.Quit();
+            });
+            var exitFx = exitBg.gameObject.AddComponent<TacticalButtonFX>();
+            exitFx.targetBg = exitBg;
+            exitFx.accentBar = exitTopRule;
+            exitFx.normalBg = new Color(0f, 0f, 0f, 0f);
+            exitFx.hoverBg = Palette.WithAlpha(Palette.CodAlert, 0.22f);
+            exitFx.pressedBg = Palette.WithAlpha(Palette.CodAlert, 0.36f);
+            exitFx.normalAccent = Palette.WithAlpha(Palette.CodAlert, 0f);
+            exitFx.activeAccent = Palette.CodAlert;
+            exitFx.hoverShiftX = 0f;
 
             // ========================================================
-            // LEFT COLUMN: QUICK DEPLOY HERO + TRANSLUCENT PLAYLIST STACK
+            // LEFT COLUMN: DEPLOY HERO + PLAYABLE OPERATIONS
             // ========================================================
-            var leftCol = new GameObject("LeftPlaylistCol");
+            var leftCol = new GameObject("LeftDeployCol");
             leftCol.transform.SetParent(_titleRoot.transform, false);
             var leftRt = leftCol.AddComponent<RectTransform>();
-            SetRect(leftRt, new Vector2(0.032f, 0.12f), new Vector2(0.275f, 0.87f), Vector2.zero, Vector2.zero);
+            SetRect(leftRt, new Vector2(0.036f, 0.14f), new Vector2(0.285f, 0.82f), Vector2.zero, Vector2.zero);
 
-            // Featured QUICK DEPLOY Hero Tile
-            var heroCard = CreatePanel(leftRt, "QuickDeployCard", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -148f), Vector2.zero, Palette.WithAlpha(Palette.CodPanelSelected, 0.84f));
+            // Featured DEPLOY Hero Tile
+            var heroCard = CreatePanel(leftRt, "DeployHeroCard", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -152f), Vector2.zero, Palette.WithAlpha(Palette.CodPanelSelected, 0.86f));
             var hatch = CreateImage(heroCard.transform, "Hatch", TacticalUiSprites.TacticalHatch, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(1f, 1f, 1f, 0.045f));
             hatch.type = UnityEngine.UI.Image.Type.Tiled;
-            var heroFrame = CreateSlicedImage(heroCard.transform, "BracketFrame", TacticalUiSprites.BracketFrame, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodAccentBright, 0.55f));
+            var heroFrame = CreateSlicedImage(heroCard.transform, "BracketFrame", TacticalUiSprites.BracketFrame, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodAccentBright, 0.60f));
             var heroTopRule = CreatePanel(heroCard.transform, "TopAccent", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -3f), Vector2.zero, Palette.CodAccent);
             heroTopRule.raycastTarget = false;
+            var heroLeftRule = CreatePanel(heroCard.transform, "LeftAccent", new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(3f, 0f), Palette.CodAccent);
+            heroLeftRule.raycastTarget = false;
 
-            var qTitle = CreateText(heroCard.transform, "QTitle", "QUICK DEPLOY", 24, TextAlignmentOptions.MidlineLeft, Palette.CodTextPrimary, true, 2.6f);
-            SetRect(qTitle.rectTransform, new Vector2(0f, 0.64f), new Vector2(0.86f, 0.96f), new Vector2(18f, 0f), Vector2.zero);
+            var statusPip = CreatePanel(heroCard.transform, "StatusPip", new Vector2(0f, 0.835f), new Vector2(0f, 0.835f), new Vector2(18f, -3f), new Vector2(24f, 3f), Palette.CodSuccess);
+            statusPip.raycastTarget = false;
+            var kicker = CreateText(heroCard.transform, "Kicker", "READY TO DEPLOY", 11, TextAlignmentOptions.MidlineLeft, Palette.CodAccentBright, true, 2.4f);
+            SetRect(kicker.rectTransform, new Vector2(0f, 0.73f), new Vector2(1f, 0.94f), new Vector2(32f, 0f), new Vector2(-18f, 0f));
+
+            var heroTitle = CreateText(heroCard.transform, "HeroTitle", "DEPLOY", 32, TextAlignmentOptions.MidlineLeft, Palette.CodTextPrimary, true, 3.6f);
+            SetRect(heroTitle.rectTransform, new Vector2(0f, 0.40f), new Vector2(1f, 0.73f), new Vector2(18f, 0f), new Vector2(-46f, 0f));
+
+            var chev = CreateImage(heroCard.transform, "Chev", TacticalUiSprites.ChevronRightIcon,
+                new Vector2(1f, 0.565f), new Vector2(1f, 0.565f), new Vector2(-36f, -9f), new Vector2(-18f, 9f), Palette.CodAccentBright);
+            chev.preserveAspect = true;
 
             _sectorTitleText = CreateText(heroCard.transform, "SecTitle", "KILLHOUSE CARGO YARD", 15, TextAlignmentOptions.MidlineLeft, Palette.CodGold, true, 1.8f);
-            SetRect(_sectorTitleText.rectTransform, new Vector2(0f, 0.42f), new Vector2(1f, 0.66f), new Vector2(18f, 0f), new Vector2(-16f, 0f));
+            SetRect(_sectorTitleText.rectTransform, new Vector2(0f, 0.21f), new Vector2(1f, 0.41f), new Vector2(18f, 0f), new Vector2(-18f, 0f));
 
-            _sectorIntelText = CreateText(heroCard.transform, "SecIntel", "12 Hostiles  •  Close-quarters 3-lane cargo yard", 13, TextAlignmentOptions.MidlineLeft, Palette.CodTextSecondary, false, 0.4f);
-            SetRect(_sectorIntelText.rectTransform, new Vector2(0f, 0.22f), new Vector2(1f, 0.44f), new Vector2(18f, 0f), new Vector2(-16f, 0f));
-
-            var coreTag = CreateText(heroCard.transform, "CoreTag", "CORE", 12, TextAlignmentOptions.MidlineLeft, Palette.CodAccentBright, true, 2.4f);
-            SetRect(coreTag.rectTransform, new Vector2(0f, 0.02f), new Vector2(0.45f, 0.22f), new Vector2(18f, 2f), Vector2.zero);
-
-            var deployCue = CreateText(heroCard.transform, "DeployCue", "DEPLOY", 12, TextAlignmentOptions.MidlineRight, Palette.CodTextPrimary, true, 2.0f);
-            SetRect(deployCue.rectTransform, new Vector2(0.55f, 0.02f), new Vector2(1f, 0.22f), Vector2.zero, new Vector2(-34f, 2f));
-            var chev = CreateImage(heroCard.transform, "Chev", TacticalUiSprites.ChevronRightIcon,
-                new Vector2(1f, 0.12f), new Vector2(1f, 0.12f), new Vector2(-28f, -7f), new Vector2(-14f, 7f), Palette.CodAccentBright);
-            chev.preserveAspect = true;
+            _sectorIntelText = CreateText(heroCard.transform, "SecIntel", "12 Hostiles  •  Close-quarters cargo yard", 13, TextAlignmentOptions.MidlineLeft, Palette.CodTextSecondary, false, 0.4f);
+            SetRect(_sectorIntelText.rectTransform, new Vector2(0f, 0.05f), new Vector2(1f, 0.22f), new Vector2(18f, 0f), new Vector2(-18f, 0f));
 
             var heroBtn = heroCard.gameObject.AddComponent<UnityEngine.UI.Button>();
             heroBtn.transition = Selectable.Transition.None;
@@ -1070,15 +1075,21 @@ namespace Revoker
             heroFx.targetBg = heroCard;
             heroFx.borderOverlay = heroFrame;
             heroFx.accentBar = heroTopRule;
-            heroFx.shiftTarget = qTitle.rectTransform;
-            heroFx.normalBg = Palette.WithAlpha(Palette.CodPanelSelected, 0.84f);
-            heroFx.hoverBg = Palette.WithAlpha(Palette.CodPanelHover, 0.94f);
-            heroFx.normalBorderAlpha = 0.50f;
+            heroFx.shiftTarget = heroTitle.rectTransform;
+            heroFx.normalBg = Palette.WithAlpha(Palette.CodPanelSelected, 0.86f);
+            heroFx.hoverBg = Palette.WithAlpha(Palette.CodPanelHover, 0.95f);
+            heroFx.normalBorderAlpha = 0.55f;
             heroFx.hoverBorderAlpha = 1.0f;
 
-            // Stacked Translucent Playlist Rows
-            _modeRowFx = new TacticalButtonFX[3];
-            float rowY = -160f;
+            // Operations Section Header
+            var opsHdr = CreateText(leftRt, "OpsHeader", "OPERATIONS", 12, TextAlignmentOptions.MidlineLeft, Palette.CodTextSecondary, true, 2.6f);
+            SetRect(opsHdr.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(2f, -188f), new Vector2(118f, -166f));
+            var opsRule = CreatePanel(leftRt, "OpsRule", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(120f, -178f), new Vector2(0f, -177f), Palette.WithAlpha(Palette.CodBorderLight, 0.16f));
+            opsRule.raycastTarget = false;
+
+            // 4 Playable Operation Selector Rows
+            _modeRowFx = new TacticalButtonFX[4];
+            float rowY = -196f;
             const float rowH = 46f;
             const float rowGap = 6f;
 
@@ -1087,60 +1098,8 @@ namespace Revoker
             _modeRowFx[1] = CreateLobbyListRow(leftRt, "Row_DesertBase", "DESERT BASE COMPOUND", "16 HOSTILES", rowY, rowH, Palette.CodAccent, Palette.CodSuccess, () => SelectLobbySector("Level2", false));
             rowY -= (rowH + rowGap);
             _modeRowFx[2] = CreateLobbyListRow(leftRt, "Row_SniperRange", "SNIPER PLAYTEST RANGE", "12 TARGETS", rowY, rowH, Palette.CodAccent, Palette.CodGold, () => SelectLobbySector("SniperRange", false));
-            rowY -= (rowH + rowGap + 10f);
-
-            CreateLobbyListRow(leftRt, "Row_Armory", "TACTICAL ARMORY", "7 WEAPONS", rowY, rowH, Palette.CodGold, Palette.CodTextSecondary, () => SetActiveLobbyDrawer(_armoryDrawer.activeSelf ? 0 : 1));
             rowY -= (rowH + rowGap);
-            CreateLobbyListRow(leftRt, "Row_Settings", "SETTINGS & CONTROLS", "", rowY, rowH, Palette.CodAccent, Palette.CodTextSecondary, () => SetActiveLobbyDrawer(_settingsDrawer.activeSelf ? 0 : 2));
-            rowY -= (rowH + rowGap);
-            CreateLobbyListRow(leftRt, "Row_Exit", "EXIT TO DESKTOP", "", rowY, rowH, Palette.CodAlert, Palette.CodAlert, () =>
-            {
-                GameAudio.Instance?.PlayUiClick();
-                Application.Quit();
-            });
-
-            // ========================================================
-            // RIGHT COLUMN: ACTIVE OPERATION + DAILY CHALLENGES
-            // ========================================================
-            var rightCol = new GameObject("RightChallengesCol");
-            rightCol.transform.SetParent(_titleRoot.transform, false);
-            var rightRt = rightCol.AddComponent<RectTransform>();
-            SetRect(rightRt, new Vector2(0.735f, 0.18f), new Vector2(0.968f, 0.87f), Vector2.zero, Vector2.zero);
-
-            // Card 1: Active Operation Briefing
-            var missionCard = CreatePanel(rightRt, "MissionCard", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -132f), Vector2.zero, Palette.WithAlpha(Palette.CodPanelDark, 0.70f));
-            missionCard.raycastTarget = false;
-            CreateSlicedImage(missionCard.transform, "Frame", TacticalUiSprites.BevelFrame, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodBorderSubtle, 0.70f));
-            CreatePanel(missionCard.transform, "TopRule", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -2f), Vector2.zero, Palette.CodAccent).raycastTarget = false;
-
-            var mHdr = CreateText(missionCard.transform, "MHdr", "ACTIVE OPERATION", 14, TextAlignmentOptions.MidlineLeft, Palette.CodAccentBright, true, 2.2f);
-            SetRect(mHdr.rectTransform, new Vector2(0f, 0.68f), new Vector2(1f, 0.96f), new Vector2(16f, 0f), new Vector2(-14f, 0f));
-            CreatePanel(missionCard.transform, "Div", new Vector2(0.04f, 0.66f), new Vector2(0.96f, 0.66f), Vector2.zero, new Vector2(0f, 1f), Palette.WithAlpha(Palette.CodBorderLight, 0.14f)).raycastTarget = false;
-
-            _lobbyMissionDescText = CreateText(missionCard.transform, "MDesc", "Clear all 12 hostiles in the Killhouse Cargo Yard. 6-slot tactical loadout ready.", 14, TextAlignmentOptions.TopLeft, Palette.CodTextPrimary, false, 0.3f);
-            SetRect(_lobbyMissionDescText.rectTransform, new Vector2(0f, 0.10f), new Vector2(0.80f, 0.60f), new Vector2(16f, 0f), Vector2.zero);
-
-            var xpHex = CreateImage(missionCard.transform, "XpHex", TacticalUiSprites.HexXpIcon,
-                new Vector2(1f, 0.36f), new Vector2(1f, 0.36f), new Vector2(-50f, -18f), new Vector2(-14f, 18f), Palette.CodGold);
-            xpHex.preserveAspect = true;
-            var xpTxt = CreateText(xpHex.transform, "Xp", "XP", 12, TextAlignmentOptions.Center, Palette.CodGold, true, 0.5f);
-            SetRect(xpTxt.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-
-            // Card 2: Daily Combat Challenges
-            var chalCard = CreatePanel(rightRt, "ChallengesCard", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -412f), new Vector2(0f, -148f), Palette.WithAlpha(Palette.CodPanelDark, 0.70f));
-            chalCard.raycastTarget = false;
-            CreateSlicedImage(chalCard.transform, "Frame", TacticalUiSprites.BevelFrame, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodBorderSubtle, 0.70f));
-            CreatePanel(chalCard.transform, "TopRule", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -2f), Vector2.zero, Palette.WithAlpha(Palette.CodBorderLight, 0.30f)).raycastTarget = false;
-
-            var cHdr = CreateText(chalCard.transform, "CHdr", "DAILY CHALLENGES", 14, TextAlignmentOptions.MidlineLeft, Palette.CodAccentBright, true, 2.2f);
-            SetRect(cHdr.rectTransform, new Vector2(0f, 0.82f), new Vector2(0.72f, 0.98f), new Vector2(16f, 0f), Vector2.zero);
-            var cTimer = CreateText(chalCard.transform, "CTimer", "ACTIVE", 12, TextAlignmentOptions.MidlineRight, Palette.CodSuccess, true, 1.8f);
-            SetRect(cTimer.rectTransform, new Vector2(0.70f, 0.82f), new Vector2(1f, 0.98f), Vector2.zero, new Vector2(-16f, 0f));
-            CreatePanel(chalCard.transform, "Div", new Vector2(0.04f, 0.81f), new Vector2(0.96f, 0.81f), Vector2.zero, new Vector2(0f, 1f), Palette.WithAlpha(Palette.CodBorderLight, 0.14f)).raycastTarget = false;
-
-            CreateChallengeRow(chalCard.transform, "Score a Headshot or Long Shot with AX-50 Sniper", "+250", 0.76f, 0.53f);
-            CreateChallengeRow(chalCard.transform, "Eliminate a Hostile with K-BAR Stealth Backstab", "+150", 0.50f, 0.27f);
-            CreateChallengeRow(chalCard.transform, "Eliminate a Heavy Target for Kingslayer Medal", "+100", 0.24f, 0.03f);
+            _modeRowFx[3] = CreateLobbyListRow(leftRt, "Row_SniperChaos", "OVERWATCH CANYON", "18 SNIPERS", rowY, rowH, Palette.CodAccent, Palette.CodAlert, () => SelectLobbySector("SniperChaos", false));
 
             // Centered Armory & Settings Modals (70-76% screen width)
             BuildArmoryDrawer(_titleRoot.transform);
@@ -1148,8 +1107,8 @@ namespace Revoker
 
             // Bottom Footer Bar with soft bottom-up gradient & real keycap badges
             var footer = CreateImage(_titleRoot.transform, "FooterBar", TacticalUiSprites.ScrimBottomUp,
-                new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 48f),
-                Palette.WithAlpha(Palette.CodBgDeep, 0.78f));
+                new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 42f),
+                Palette.WithAlpha(Palette.CodBgDeep, 0.66f));
             BuildKeycapHintStrip(footer.transform);
 
             SelectLobbySector("Level1", silent: true);
@@ -1193,7 +1152,6 @@ namespace Revoker
             GameAudio.Instance?.PlayUiClick();
             if (_armoryDrawer != null) _armoryDrawer.SetActive(idx == 1);
             if (_settingsDrawer != null) _settingsDrawer.SetActive(idx == 2);
-            if (_lobbyOperatorTag != null) _lobbyOperatorTag.SetActive(idx == 0);
             if (_navTabFx != null)
             {
                 for (int i = 0; i < _navTabFx.Length; i++)
@@ -1269,26 +1227,6 @@ namespace Revoker
             return fx;
         }
 
-        void CreateChallengeRow(Transform parent, string desc, string xpVal, float yTop, float yBot)
-        {
-            var row = new GameObject("ChallengeRow");
-            row.transform.SetParent(parent, false);
-            var rrt = row.AddComponent<RectTransform>();
-            SetRect(rrt, new Vector2(0f, yBot), new Vector2(1f, yTop), new Vector2(16f, 0f), new Vector2(-14f, 0f));
-
-            var txt = CreateText(rrt, "Desc", desc, 13, TextAlignmentOptions.MidlineLeft, Palette.CodTextPrimary, false, 0.3f);
-            SetRect(txt.rectTransform, new Vector2(0f, 0.28f), new Vector2(0.78f, 1f), Vector2.zero, Vector2.zero);
-
-            var bar = CreatePanel(rrt, "Track", new Vector2(0f, 0.10f), new Vector2(0.74f, 0.20f), Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.CodBorderLight, 0.16f));
-            bar.raycastTarget = false;
-
-            var xpHex = CreateImage(rrt, "XpHex", TacticalUiSprites.HexXpIcon,
-                new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-46f, -19f), new Vector2(0f, 19f), Palette.WithAlpha(Palette.CodGold, 0.78f));
-            xpHex.preserveAspect = true;
-            var xpTxt = CreateText(rrt, "Val", xpVal, 11, TextAlignmentOptions.Center, Palette.CodGold, true, 0f);
-            SetRect(xpTxt.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-46f, -12f), new Vector2(0f, 12f));
-        }
-
         void SelectLobbySector(string sceneName, bool silent)
         {
             if (!silent)
@@ -1302,33 +1240,33 @@ namespace Revoker
             }
 
             _selectedScene = sceneName;
-            if (_modeRowFx != null && _modeRowFx.Length >= 3)
+            if (_modeRowFx != null && _modeRowFx.Length >= 4)
             {
                 _modeRowFx[0]?.SetSelected(sceneName == "Level1");
                 _modeRowFx[1]?.SetSelected(sceneName == "Level2");
                 _modeRowFx[2]?.SetSelected(sceneName == "SniperRange");
+                _modeRowFx[3]?.SetSelected(sceneName == "SniperChaos");
             }
 
             if (sceneName == "Level2")
             {
                 _sectorTitleText.text = "DESERT BASE COMPOUND";
                 _sectorIntelText.text = "16 Hostiles  •  Fortified multi-level outpost";
-                if (_lobbyMissionDescText != null)
-                    _lobbyMissionDescText.text = "Assault the Desert Base Compound and eliminate 16 fortified hostiles across multi-level lanes.";
             }
             else if (sceneName == "SniperRange")
             {
                 _sectorTitleText.text = "SNIPER PLAYTEST RANGE";
                 _sectorIntelText.text = "12 Moving Targets  •  Dedicated sniper arsenal";
-                if (_lobbyMissionDescText != null)
-                    _lobbyMissionDescText.text = "Zero in the AX-50 Marksman and M200 Intervention against 12 non-hostile moving targets out to 125m.";
+            }
+            else if (sceneName == "SniperChaos")
+            {
+                _sectorTitleText.text = "OVERWATCH CANYON";
+                _sectorIntelText.text = "18 Hostiles  •  Total sniper battle chaos";
             }
             else
             {
                 _sectorTitleText.text = "KILLHOUSE CARGO YARD";
-                _sectorIntelText.text = "12 Hostiles  •  Close-quarters 3-lane cargo yard";
-                if (_lobbyMissionDescText != null)
-                    _lobbyMissionDescText.text = "Clear all 12 hostiles in the Killhouse Cargo Yard. 6-slot tactical loadout ready.";
+                _sectorIntelText.text = "12 Hostiles  •  Close-quarters cargo yard";
             }
         }
 
@@ -1549,7 +1487,7 @@ namespace Revoker
             _endTitleText = CreateText(card.transform, "EndTitle", "MISSION ACCOMPLISHED", 36, TextAlignmentOptions.Center, Palette.CodTextPrimary, true, 3.2f);
             SetRect(_endTitleText.rectTransform, new Vector2(0f, 0.80f), new Vector2(1f, 0.95f), Vector2.zero, Vector2.zero);
 
-            _endSubtitleText = CreateText(card.transform, "EndSub", "AFTER-ACTION REPORT  •  TASK FORCE 141", 13, TextAlignmentOptions.Center, Palette.CodGold, true, 2.4f);
+            _endSubtitleText = CreateText(card.transform, "EndSub", "AFTER-ACTION REPORT  •  REVOKER", 13, TextAlignmentOptions.Center, Palette.CodGold, true, 2.4f);
             SetRect(_endSubtitleText.rectTransform, new Vector2(0f, 0.72f), new Vector2(1f, 0.80f), Vector2.zero, Vector2.zero);
 
             // 4-cell AAR Telemetry Grid
@@ -2378,7 +2316,7 @@ namespace Revoker
             {
                 if (enemy == null || !enemy.IsAlive) continue;
 
-                float maxDist = enemy.role == EnemyRole.Marksman ? 55f : 42f;
+                float maxDist = enemy.isSniperDuelist ? 130f : (enemy.role == EnemyRole.Marksman ? 55f : 42f);
                 float dist = Vector3.Distance(camPos, enemy.CenterMassPosition);
                 if (dist > maxDist) continue;
 
@@ -2424,7 +2362,8 @@ namespace Revoker
                     : (enemy.CurrentAlertLevel == AlertLevel.Suspicious ? Palette.CodGold : Palette.CodTextSecondary);
 
                 float baseAlpha = (hpRatio < 0.99f || enemy.CurrentAlertLevel == AlertLevel.Combat) ? 1.0f : 0.85f;
-                float distFade = dist > 34f ? Mathf.Clamp01(1f - (dist - 34f) / Mathf.Max(1f, maxDist - 34f)) : 1f;
+                float fadeStart = enemy.isSniperDuelist ? 95f : 34f;
+                float distFade = dist > fadeStart ? Mathf.Clamp01(1f - (dist - fadeStart) / Mathf.Max(1f, maxDist - fadeStart)) : 1f;
                 w.group.alpha = baseAlpha * distFade;
                 visibleCount++;
             }

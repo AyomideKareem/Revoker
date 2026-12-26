@@ -39,9 +39,11 @@ namespace Revoker
         public float leanSpeed = 14f;
 
         [Header("Tactical Slide")]
-        public float slideStartSpeed = 14.8f;
-        public float slideDuration = 0.80f;
-        public float slideMinEntrySpeed = 6.0f;
+        public float slideStartSpeed = 14.2f;
+        public float slideDuration = 0.72f;
+        public float slideMinEntrySpeed = 7.6f;
+        public float slideCooldown = 0.85f;
+        public float slideSprintGraceTime = 0.28f;
 
         [Header("Look")]
         public Transform cameraPivot;
@@ -127,6 +129,8 @@ namespace Revoker
         PlayerStance _stance = PlayerStance.Standing;
         float _slideTimer;
         float _lastSlideEndTime = -99f;
+        float _sprintGraceTimer;
+        Vector3 _lastSprintDir;
         Vector3 _slideDir;
         float _standingHeight = 1.8f;
         float _counterStrafeTimer;
@@ -377,7 +381,7 @@ namespace Revoker
                 input = _scriptMove;
                 sprint = _scriptSprint;
                 if (_scriptJump) { jumpPressed = true; jumpHeld = true; _scriptJump = false; }
-                if (_scriptSlide) { crouchPressed = true; crouchHeld = true; }
+                if (_scriptSlide) { crouchPressed = true; crouchHeld = true; _scriptSlide = false; }
             }
 
             _strafeBankInput = input.x;
@@ -426,21 +430,40 @@ namespace Revoker
                 }
             }
 
+            // Track sprint-release grace window so releasing Shift to hit Ctrl/C slides effortlessly
+            if (grounded && !_isSliding && _stance == PlayerStance.Standing
+                && sprint && _horizontalVel.magnitude >= slideMinEntrySpeed)
+            {
+                _sprintGraceTimer = slideSprintGraceTime;
+                _lastSprintDir = _horizontalVel.normalized;
+            }
+            else if (_sprintGraceTimer > 0f)
+            {
+                _sprintGraceTimer = Mathf.Max(0f, _sprintGraceTimer - dt);
+            }
+
             // Tactical Slide, Slide-Cancel & Stance Transitions
             if (grounded)
             {
                 if (_isSliding)
                 {
                     _slideTimer -= dt;
-                    _horizontalVel = Vector3.MoveTowards(_horizontalVel, _slideDir * crouchSpeed, 11f * dt);
+                    if (wishDir.sqrMagnitude > 0.05f)
+                        _slideDir = Vector3.Slerp(_slideDir, wishDir.normalized, dt * 1.5f).normalized;
+                    float slideProgress = 1f - Mathf.Clamp01(_slideTimer / Mathf.Max(0.05f, slideDuration));
+                    float targetSlideSpeed = Mathf.Lerp(slideStartSpeed, crouchSpeed * 1.15f, slideProgress * slideProgress);
+                    _horizontalVel = _slideDir * targetSlideSpeed;
 
-                    // MW2019 Slide-Cancel: tap Crouch or Jump after 0.10s to snap cleanly out of slide!
-                    bool canCancel = _slideTimer < (slideDuration - 0.10f);
+                    // MW2019 Slide-Cancel: tap Crouch or Jump after 0.14s to snap cleanly out of slide!
+                    bool canCancel = _slideTimer < (slideDuration - 0.14f);
                     if (canCancel && (crouchPressed || jumpPressed))
                     {
                         _isSliding = false;
                         _lastSlideEndTime = Time.time;
-                        _horizontalVel *= 0.78f;
+                        _sprintGraceTimer = 0f;
+                        float cancelCap = jumpPressed ? sprintSpeed * 0.92f : walkSpeed;
+                        if (_horizontalVel.magnitude > cancelCap)
+                            _horizontalVel = _horizontalVel.normalized * cancelCap;
                         _stance = CanStandTo(_standingHeight) ? PlayerStance.Standing : PlayerStance.Crouching;
                         SetStuntBadge("SLIDE CANCEL", 0.55f);
                         if (jumpPressed)
@@ -448,21 +471,29 @@ namespace Revoker
                             _coyoteTimer = 0f;
                             _jumpBufferTimer = 0f;
                             _verticalVel = Mathf.Sqrt(-2f * gravity * jumpHeight);
-                            _horizontalVel *= 1.06f;
                             TriggerJumpFeedback();
                         }
                     }
-                    else if (_slideTimer <= 0f || !crouchHeld)
+                    else if (_slideTimer <= 0f)
                     {
                         _isSliding = false;
                         _lastSlideEndTime = Time.time;
-                        _stance = CanStandTo(_standingHeight) ? PlayerStance.Standing : PlayerStance.Crouching;
+                        _sprintGraceTimer = 0f;
+                        if (_horizontalVel.magnitude > walkSpeed)
+                            _horizontalVel = _horizontalVel.normalized * walkSpeed;
+                        _stance = (crouchHeld || !CanStandTo(_standingHeight)) ? PlayerStance.Crouching : PlayerStance.Standing;
                     }
                 }
-                else if (crouchPressed && _stance != PlayerStance.Prone && _horizontalVel.magnitude >= slideMinEntrySpeed)
+                else if (crouchPressed
+                    && ((sprint && _horizontalVel.magnitude >= slideMinEntrySpeed) || _sprintGraceTimer > 0f)
+                    && _stance == PlayerStance.Standing
+                    && (Time.time - _lastSlideEndTime) >= slideCooldown)
                 {
                     _hasVerificationOverride = false;
-                    StartSlide(wishDir.sqrMagnitude > 0.01f ? wishDir.normalized : transform.forward);
+                    Vector3 slideDir = wishDir.sqrMagnitude > 0.05f
+                        ? wishDir.normalized
+                        : (_lastSprintDir.sqrMagnitude > 0.01f ? _lastSprintDir : transform.forward);
+                    StartSlide(slideDir);
                 }
                 else if (!_hasVerificationOverride)
                 {
@@ -487,7 +518,12 @@ namespace Revoker
             }
             else
             {
-                _isSliding = false;
+                if (_isSliding)
+                {
+                    _isSliding = false;
+                    _lastSlideEndTime = Time.time;
+                    _sprintGraceTimer = 0f;
+                }
                 if (!_hasVerificationOverride) _stance = PlayerStance.Standing;
                 _isCrouching = false;
             }
@@ -527,7 +563,10 @@ namespace Revoker
                     else
                     {
                         bool reversingOrCutting = curSpd > 0.8f && wishDir.sqrMagnitude > 0.05f && Vector3.Dot(_horizontalVel / curSpd, wishDir.normalized) < 0.25f;
-                        float accel = wishDir.sqrMagnitude < 0.01f ? groundDecel : (reversingOrCutting ? directionChangeAccel : groundAccel);
+                        bool sprintCoasting = !reversingOrCutting && _sprintGraceTimer > 0f && curSpd > targetSpeed;
+                        float accel = wishDir.sqrMagnitude < 0.01f
+                            ? groundDecel
+                            : (reversingOrCutting ? directionChangeAccel : (sprintCoasting ? 10f : groundAccel));
                         _horizontalVel = Vector3.MoveTowards(_horizontalVel, targetVel, accel * dt);
                     }
                 }
@@ -574,8 +613,9 @@ namespace Revoker
         {
             _isSliding = true;
             _slideTimer = slideDuration;
+            _sprintGraceTimer = 0f;
             _slideDir = dir;
-            _horizontalVel = dir * Mathf.Max(slideStartSpeed, _horizontalVel.magnitude + 3.0f);
+            _horizontalVel = dir * slideStartSpeed;
             GameAudio.Instance?.PlaySlide();
             SetStuntBadge("SLIDE", 0.70f);
         }
